@@ -102,7 +102,7 @@ def register_user(
             name,
             hash_password(password),
             diet,
-            __import__("json").dumps(allergens or []),
+            json.dumps(allergens or []),
             city,
             address,
             int(default_budget),
@@ -158,6 +158,9 @@ def issue_token(uid: str, ttl_hours: int = 24 * 7) -> str:
     token = secrets.token_urlsafe(32)
     now = _now()
     conn = db.get_conn()
+    # Opportunistically drop expired tokens so the table does not grow
+    # unboundedly (lookup also deletes the specific expired token used).
+    conn.execute("DELETE FROM tokens WHERE expires_at < ?", (_iso(now),))
     conn.execute(
         "INSERT INTO tokens (token,user_id,expires_at,created_at) VALUES (?,?,?,?)",
         (_hash_token(token), uid, _iso(now + timedelta(hours=ttl_hours)), _iso(now)),

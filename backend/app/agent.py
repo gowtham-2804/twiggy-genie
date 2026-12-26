@@ -77,6 +77,7 @@ class MCPClient:
                 "method": method,
                 "params": params or {},
             },
+            timeout=30,
         )
         r.raise_for_status()
         return r.json()
@@ -227,7 +228,11 @@ def parse_request(text: str) -> ParsedRequest:
     # Refusal-flow buttons ("Yes, find a safe alternative" / "No, I'll choose
     # something else") are their own intents: after a refusal nothing is
     # pending, so the leading "yes" must not be read as a confirmation.
-    if "alternative" in low:
+    # Anchored to the button/imperative phrasing so mere mentions of an
+    # "alternative" (questions, negations) don't trigger a search-and-add.
+    if re.search(r"\bfind\b[^.?!]*\balternative\b", low) or (
+        "safe alternative" in low and p.confirm_token
+    ):
         p.find_alternative = True
         p.confirm_token = False
     if "choose something else" in low:
@@ -276,9 +281,23 @@ def parse_request(text: str) -> ParsedRequest:
     # Swap / edit
     if "less spicy" in low or "not spicy" in low or ("swap" in low and "spicy" in low):
         p.swap_less_spicy = True
-    m = re.search(r"\b(?:swap|remove|drop)\s+(?:the\s+)?(\w+)", low)
+    # Capture a short phrase ("swap the spicy paneer for ..." -> "spicy
+    # paneer") instead of a single word, stopping at clause boundaries.
+    # "drop me a dosa" is a request to serve, not to remove, so a leading
+    # me/us/my makes it not a removal phrase at all.
+    m = re.search(
+        r"\b(?:swap|remove|drop)\s+(.+?)(?:\s+for\b|\s+from\b|\s+with\b|\s+and\b|[,.;]|$)",
+        low,
+    )
     if m:
-        p.remove_keyword = m.group(1)
+        words = m.group(1).strip(" .!?,").split()
+        if words and words[0] in ("me", "us", "my"):
+            pass
+        else:
+            while words and words[0] in ("the", "a", "an"):
+                words = words[1:]
+            if words:
+                p.remove_keyword = " ".join(words[:3])
 
     # Diet — check non-veg first: "non-veg"/"non-vegetarian" contain the
     # substring "veg" but must NOT turn on veg_only.
@@ -319,7 +338,9 @@ def parse_request(text: str) -> ParsedRequest:
     # "prawn curry" request is treated as a dish conflict, not a cuisine search.
     conflict_keywords = ["prawn", "shrimp", "fish", "egg", "chicken", "mutton"]
     for kw in conflict_keywords:
-        if kw in low:
+        # Word-boundary matched (optional plural "s") so "egg" does not
+        # fire inside "eggplant" or "eggetarian".
+        if re.search(rf"\b{kw}s?\b", low):
             p.dish_keyword = kw
             break
     # Cuisine: real restaurant cuisines only, first (most specific) match in
@@ -692,35 +713,39 @@ class GenieAgent:
                 break
         return self._filter_dishes(all_dishes, p)
 
+    def _profile_diet_ok(self, d: dict) -> bool:
+        """True if `d` respects the user's saved profile diet.
+
+        Mirrors commerce.diet_allows(), including fail-closed for unknown
+        diets. An empty diet (no profile on record) enforces nothing.
+        Shared by _filter_dishes() and the swap candidate selection so
+        both apply exactly the same profile rules.
+        """
+        diet = str(self.user.get("diet") or "").lower()
+        veg_type = d.get("veg_type")
+        if diet == "veg":
+            return veg_type == "veg"
+        if diet == "jain":
+            return veg_type == "veg" and bool(d.get("jain_friendly"))
+        if diet == "eggetarian":
+            return veg_type in ("veg", "egg")
+        if diet == "nonveg":
+            return veg_type in ("veg", "egg", "nonveg")
+        if diet == "":
+            return True
+        return False
+
     def _filter_dishes(self, dishes: list[dict], p: ParsedRequest) -> list[dict]:
         """Filter dishes by the parsed constraints and the user's profile."""
         user_allergens = set(self.user.get("allergens", []))
-        # The user's saved profile diet always applies — even when the
-        # message itself never mentions diet. Mirrors
-        # commerce.diet_allows(), including fail-closed for unknown diets.
-        user_diet = str(self.user.get("diet") or "").lower()
         out = []
         for d in dishes:
             if user_allergens & set(d.get("allergens", [])):
                 continue
             veg_type = d.get("veg_type")
-            if user_diet == "veg":
-                if veg_type != "veg":
-                    continue
-            elif user_diet == "jain":
-                if veg_type != "veg" or not d.get("jain_friendly"):
-                    continue
-            elif user_diet == "eggetarian":
-                if veg_type not in ("veg", "egg"):
-                    continue
-            elif user_diet == "nonveg":
-                if veg_type not in ("veg", "egg", "nonveg"):
-                    continue
-            elif user_diet == "":
-                pass  # no profile diet on record — nothing to enforce
-            else:
-                # Unknown diet (e.g. "vegan") — fail closed, as the
-                # commerce layer does when add_to_cart re-checks.
+            # The user's saved profile diet always applies — even when the
+            # message itself never mentions diet.
+            if not self._profile_diet_ok(d):
                 continue
             if p.veg_only and veg_type != "veg":
                 continue
@@ -755,7 +780,17 @@ class GenieAgent:
         return None
 
     def _dish_breaks_profile(self, p: ParsedRequest) -> bool:
-        """Heuristic: the named dish conflicts with diet/allergens."""
+        """Heuristic: the named dish conflicts with diet/allergens.
+
+        Driven by the saved profile diet (not only diet words in the
+        message): a veg/jain profile breaks on meat/egg keywords, an
+        eggetarian profile on meat-but-not-egg, unknown diets fail
+        closed. Non-meat keywords (dosa, paneer, ...) never refuse here —
+        jain-friendliness varies by dish variant, so those go through
+        search + _filter_dishes, which only surfaces profile-safe dishes.
+        Message-level veg/jain requests also refuse meat keywords even
+        for a nonveg profile (the user asked for veg food by name).
+        """
         user_allergens = set(self.user.get("allergens", []))
         kw = (p.dish_keyword or "").lower()
         allergen_map = {
@@ -767,13 +802,18 @@ class GenieAgent:
         for kwk, allergen in allergen_map.items():
             if kwk in kw and allergen in user_allergens:
                 return True
-        if p.veg_only and any(
-            k in kw for k in ["chicken", "mutton", "fish", "prawn", "egg"]
-        ):
+        meat = {"chicken", "mutton", "fish", "prawn", "shrimp", "egg"}
+        if kw not in meat:
+            return False
+        diet = str(self.user.get("diet") or "").lower()
+        if diet in ("veg", "jain"):
             return True
-        if p.jain_only:
-            return True
-        return False
+        if diet == "eggetarian":
+            return kw != "egg"
+        if diet and diet != "nonveg":
+            return True  # unknown diet — fail closed
+        # No profile diet on record: fall back to message-level requests.
+        return bool(p.veg_only or p.jain_only)
 
     def _handle_refusal(self, p: ParsedRequest):
         allergen = ""
@@ -919,6 +959,7 @@ class GenieAgent:
                 ],
             )
             return
+        failed = []
         for it in cart["items"]:
             delta = qty - it["quantity"]
             if delta != 0:
@@ -926,7 +967,18 @@ class GenieAgent:
                     "add_to_cart", {"dish_id": it["dish_id"], "quantity": delta}
                 ):
                     pass
-        yield self._emit("text", text=f"Updated quantities to {qty} each.")
+                if not (self._last_result or {}).get("ok"):
+                    failed.append(it["name"])
+        if failed:
+            yield self._emit(
+                "text",
+                text="I couldn't update the quantity for "
+                + ", ".join(failed)
+                + f" ({(self._last_result or {}).get('error')}). "
+                "Your cart is unchanged for those items:",
+            )
+        else:
+            yield self._emit("text", text=f"Updated quantities to {qty} each.")
         yield from self._show_cart_and_confirm()
 
     def _remove_cart_items_by_keyword(self, keyword: str) -> Iterator[bool]:
@@ -948,14 +1000,29 @@ class GenieAgent:
                 text=f"I couldn't find '{keyword}' in your cart " f"(it has: {names}).",
             )
             return False
+        removed_names = []
+        failed_names = []
         for it in matched:
             for _ev in self._tool(
                 "add_to_cart", {"dish_id": it["dish_id"], "quantity": -it["quantity"]}
             ):
                 pass
-        removed = ", ".join(it.get("name", "?") for it in matched)
-        yield self._emit("text", text=f"Removed {removed} from your cart.")
-        return True
+            if (self._last_result or {}).get("ok"):
+                removed_names.append(it.get("name", "?"))
+            else:
+                failed_names.append(it.get("name", "?"))
+        if removed_names:
+            yield self._emit(
+                "text",
+                text=f"Removed {', '.join(removed_names)} from your cart.",
+            )
+        if failed_names:
+            yield self._emit(
+                "text",
+                text=f"I couldn't remove {', '.join(failed_names)} "
+                f"({(self._last_result or {}).get('error')}).",
+            )
+        return bool(removed_names)
 
     def _handle_swap_less_spicy(self, remove_keyword: str | None = None):
         for _ev in self._tool("view_cart", {}):
@@ -988,13 +1055,15 @@ class GenieAgent:
         menu = self._last_result
         dishes = (menu or {}).get("dishes", []) if menu else []
         user_allergens = set(self.user.get("allergens", []))
+        # Candidates must satisfy the same profile rules as search
+        # (allergens + saved diet incl. jain_friendly) — not just spice.
         milder = [
             d
             for d in dishes
             if d["id"] not in removed_ids
             and not (user_allergens & set(d.get("allergens", [])))
+            and self._profile_diet_ok(d)
             and d.get("spice_level", 5) <= 2
-            and d.get("veg_type") == "veg"
         ]
         if not milder:
             milder = [
@@ -1002,25 +1071,51 @@ class GenieAgent:
                 for d in dishes
                 if d["id"] not in removed_ids
                 and not (user_allergens & set(d.get("allergens", [])))
+                and self._profile_diet_ok(d)
                 and d.get("spice_level", 5) <= 3
             ]
         if milder:
             best = max(milder, key=lambda d: d.get("rating", 0))
+            removed_ok: list[dict] = []
+            remove_failed = False
             for it in targets:
                 for _ev in self._tool(
                     "add_to_cart",
                     {"dish_id": it["dish_id"], "quantity": -it["quantity"]},
                 ):
                     pass
-            for _ev in self._tool(
-                "add_to_cart", {"dish_id": best["id"], "quantity": removed_qty}
-            ):
-                pass
-            yield self._emit(
-                "text",
-                text=f"Swapped to a milder option: {best['name']} "
-                f"(spice {best['spice_level']}).",
-            )
+                if (self._last_result or {}).get("ok"):
+                    removed_ok.append(it)
+                else:
+                    remove_failed = True
+            added_ok = False
+            if not remove_failed:
+                for _ev in self._tool(
+                    "add_to_cart", {"dish_id": best["id"], "quantity": removed_qty}
+                ):
+                    pass
+                added_ok = bool((self._last_result or {}).get("ok"))
+            if not remove_failed and added_ok:
+                yield self._emit(
+                    "text",
+                    text=f"Swapped to a milder option: {best['name']} "
+                    f"(spice {best['spice_level']}).",
+                )
+            else:
+                # Roll back: put back whatever was successfully removed so
+                # a failed swap never silently loses cart items.
+                for it in removed_ok:
+                    for _ev in self._tool(
+                        "add_to_cart",
+                        {"dish_id": it["dish_id"], "quantity": it["quantity"]},
+                    ):
+                        pass
+                yield self._emit(
+                    "text",
+                    text="I couldn't complete that swap "
+                    f"({(self._last_result or {}).get('error')}), so I put your "
+                    "previous items back. Your cart is unchanged:",
+                )
             yield from self._show_cart_and_confirm()
         else:
             yield self._emit(

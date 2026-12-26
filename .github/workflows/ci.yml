@@ -6,7 +6,10 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Keyed by head ref so the push run (refs/heads/...) and the PR run
+  # (refs/pull/N/merge) for the same branch share a group and cancel
+  # each other instead of running duplicate work.
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 permissions:

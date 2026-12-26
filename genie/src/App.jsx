@@ -23,6 +23,7 @@ export default function App() {
   const [input, setInput] = useState('')
   const [cart, setCart] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const scrollRef = useRef(null)
 
   const scrollToBottom = useCallback(() => {
@@ -32,20 +33,26 @@ export default function App() {
   useEffect(() => { scrollToBottom() }, [messages, scrollToBottom])
 
   const startSession = async (p = profile) => {
-    const res = await fetch('/api/genie/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: null, name: p.name || 'Genie User', password: 'password',
-        diet: p.diet, allergens: p.allergens, city: p.city,
-        address: '', default_budget: p.budget,
-      }),
-    })
-    const data = await res.json()
-    setToken(data.token)
-    setUser(data.user)
-    loadCart(data.token)
-    setMessages([{ role: 'assistant', text: "Hi! I'm Twiggy Genie. Tell me what you'd like to order — I'll find it, respect your diet and allergies, and confirm before placing." }])
+    setError('')
+    try {
+      const res = await fetch('/api/genie/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: null, name: p.name || 'Genie User', password: 'password',
+          diet: p.diet, allergens: p.allergens, city: p.city,
+          address: '', default_budget: p.budget,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.detail?.message || `Could not start a session (HTTP ${res.status})`)
+      setToken(data.token)
+      setUser(data.user)
+      loadCart(data.token)
+      setMessages([{ role: 'assistant', text: "Hi! I'm Twiggy Genie. Tell me what you'd like to order — I'll find it, respect your diet and allergies, and confirm before placing." }])
+    } catch (e) {
+      setError(e.message || 'Could not start a session — is the backend running?')
+    }
   }
 
   const loadCart = async (tokenOverride) => {
@@ -65,6 +72,8 @@ export default function App() {
     const assistantMsg = { role: 'assistant', events: [] }
     setMessages((m) => [...m, assistantMsg])
 
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 60000)
     try {
       const res = await fetch('/api/genie/chat', {
         method: 'POST',
@@ -73,7 +82,12 @@ export default function App() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ message: msg }),
+        signal: controller.signal,
       })
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        throw new Error(d?.detail?.message || `Request failed (HTTP ${res.status})`)
+      }
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
@@ -106,8 +120,11 @@ export default function App() {
       assistantMsg.text = assistantMsg.text?.trim()
       setMessages((m) => [...m])
     } catch (e) {
-      assistantMsg.text = `Sorry, something went wrong: ${e.message}`
+      assistantMsg.text = e.name === 'AbortError'
+        ? 'Sorry, that request timed out — please try again.'
+        : `Sorry, something went wrong: ${e.message}`
     } finally {
+      clearTimeout(timer)
       setBusy(false)
       loadCart()
     }
@@ -120,6 +137,7 @@ export default function App() {
         <div className="welcome">
           <div className="logo">🍽️ Twiggy Genie</div>
           <p className="tagline">Order food from any AI assistant — safely, every time.</p>
+          {error && <p style={{ color: 'crimson' }}>{error}</p>}
           <div className="presets">
             {PROFILE_PRESETS.map((p) => (
               <button key={p.label} className="preset" onClick={() => { setProfile(p); startSession(p) }}>
