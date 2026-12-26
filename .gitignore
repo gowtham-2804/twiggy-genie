@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# SQLite DB (seeded on first run)
+backend/twiggy.db
+backend/twiggy.db-*
+
+# Node / Genie
+node_modules/
+genie/dist/
+genie/.vite/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# NOTE: evals/results.json is committed so the eval numbers are reproducible.
