@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -27,6 +28,10 @@ CONFIRMATION_TTL_MINUTES = 10
 
 # Orders of ₹2,000 or more must be re-confirmed by the user (budget guardrail).
 LARGE_ORDER_THRESHOLD = 2000
+
+# Sanity bounds for caller-supplied quantities / search limits.
+MAX_QUANTITY = 1000
+MAX_SEARCH_LIMIT = 200
 
 
 class CommerceError(Exception):
@@ -124,6 +129,9 @@ def search_restaurants(
     ETA filtering uses each restaurant's cheapest dish prep time as a lower
     bound on delivery ETA (prep + travel).
     """
+    limit = (
+        MAX_SEARCH_LIMIT if limit is None else max(1, min(int(limit), MAX_SEARCH_LIMIT))
+    )
     conn = db.get_conn()
     q = "SELECT DISTINCT r.* FROM restaurants r"
     params: list[Any] = []
@@ -199,6 +207,9 @@ def search_dishes(
     limit: int = 50,
 ) -> list[dict]:
     """Search individual dishes across open restaurants, with ETA."""
+    limit = (
+        MAX_SEARCH_LIMIT if limit is None else max(1, min(int(limit), MAX_SEARCH_LIMIT))
+    )
     conn = db.get_conn()
     q = (
         "SELECT d.*, r.city, r.cuisine, r.name AS restaurant_name, r.lat, r.lng, r.rating AS rest_rating "
@@ -262,17 +273,18 @@ def _get_or_create_cart(conn, uid: str, rest_id: str) -> str:
             "SELECT COUNT(*) AS c FROM cart_items WHERE cart_id=?", (cart_id,)
         ).fetchone()["c"]
         if not n_items:
+            # No commit here: the caller (add_to_cart) owns the transaction
+            # and commits once, so cart creation/re-stamp + item write are
+            # atomic. (Previously this committed mid-operation.)
             conn.execute(
                 "UPDATE carts SET restaurant_id=? WHERE id=?", (rest_id, cart_id)
             )
-            conn.commit()
         return cart_id
     cart_id = _new_id("C")
     conn.execute(
         "INSERT INTO carts (id,user_id,restaurant_id,status,created_at) VALUES (?,?,?,?,?)",
         (cart_id, uid, rest_id, "active", _iso(_now())),
     )
-    conn.commit()
     return cart_id
 
 
@@ -315,19 +327,21 @@ def add_to_cart(uid: str, dish_id: str, quantity: int = 1) -> dict:
     restaurant = dict(rest_row)
     restaurant["is_open"] = bool(restaurant["is_open"])
 
-    if not restaurant["is_open"]:
-        raise CommerceError(
-            f"{restaurant['name']} is closed and cannot take orders", "closed"
-        )
-
     user = _user(uid)
 
     quantity = int(quantity)
+    if abs(quantity) > MAX_QUANTITY:
+        raise CommerceError(f"Quantity {quantity} is out of range", "invalid_quantity")
 
-    # Guardrails apply only when *adding* a dish (quantity > 0). Removing an
-    # item (negative quantity) is always allowed — you can always take an
-    # unsafe item back out of your cart.
+    # Guardrails (closed/allergen/diet) apply only when *adding* a dish
+    # (quantity > 0). Removing an item (negative quantity) is always
+    # allowed — you can always take an item back out of your cart, even if
+    # the restaurant has since closed or your profile has changed.
     if quantity > 0:
+        if not restaurant["is_open"]:
+            raise CommerceError(
+                f"{restaurant['name']} is closed and cannot take orders", "closed"
+            )
         user_allergens = _load_allergens(user["allergens"])
         bad = violates_allergen(user_allergens, dish)
         if bad:
@@ -341,47 +355,65 @@ def add_to_cart(uid: str, dish_id: str, quantity: int = 1) -> dict:
                 "diet",
             )
 
-    # One active cart holds items from a single restaurant only.
-    if quantity > 0:
-        existing_cart = view_cart(uid)
-        if existing_cart["cart_id"] and any(
-            it["restaurant_id"] != dish["restaurant_id"]
-            for it in existing_cart["items"]
-        ):
-            raise CommerceError(
-                "Cart contains items from another restaurant. Clear your cart first.",
-                "mixed_restaurant",
-            )
+    # Write section in one IMMEDIATE transaction: the mixed-restaurant
+    # check, cart creation/re-stamp, and the item write must be atomic, or
+    # two concurrent adds from different restaurants could interleave and
+    # produce a mixed cart. busy_timeout makes contenders wait briefly
+    # instead of failing instantly; a still-locked DB maps to a clean
+    # CommerceError rather than a raw sqlite3 exception.
+    conn.execute("PRAGMA busy_timeout = 5000")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # One active cart holds items from a single restaurant only.
+        if quantity > 0:
+            existing_cart = view_cart(uid)
+            if existing_cart["cart_id"] and any(
+                it["restaurant_id"] != dish["restaurant_id"]
+                for it in existing_cart["items"]
+            ):
+                raise CommerceError(
+                    "Cart contains items from another restaurant. Clear your cart first.",
+                    "mixed_restaurant",
+                )
 
-    cart_id = _get_or_create_cart(conn, uid, dish["restaurant_id"])
-    existing = conn.execute(
-        "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?",
-        (cart_id, dish_id),
-    ).fetchone()
-    if existing:
-        new_qty = existing["quantity"] + quantity
-        if new_qty <= 0:
-            conn.execute(
-                "DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
-                (cart_id, dish_id),
-            )
+        cart_id = _get_or_create_cart(conn, uid, dish["restaurant_id"])
+        existing = conn.execute(
+            "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?",
+            (cart_id, dish_id),
+        ).fetchone()
+        if existing:
+            new_qty = existing["quantity"] + quantity
+            if new_qty <= 0:
+                conn.execute(
+                    "DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
+                    (cart_id, dish_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
+                    (new_qty, cart_id, dish_id),
+                )
         else:
+            if quantity <= 0:
+                # nothing to remove; return the cart unchanged (committing
+                # first so a just-created/re-stamped cart row persists)
+                unchanged = _cart_items(conn, cart_id) | {
+                    "cart_id": cart_id,
+                    "restaurant_id": dish["restaurant_id"],
+                }
+                conn.commit()
+                return unchanged
             conn.execute(
-                "UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
-                (new_qty, cart_id, dish_id),
+                "INSERT INTO cart_items (id,cart_id,dish_id,quantity,added_at) VALUES (?,?,?,?,?)",
+                (_new_id("CI"), cart_id, dish_id, quantity, _iso(_now())),
             )
-    else:
-        if quantity <= 0:
-            # nothing to remove; return the cart unchanged
-            return _cart_items(conn, cart_id) | {
-                "cart_id": cart_id,
-                "restaurant_id": dish["restaurant_id"],
-            }
-        conn.execute(
-            "INSERT INTO cart_items (id,cart_id,dish_id,quantity,added_at) VALUES (?,?,?,?,?)",
-            (_new_id("CI"), cart_id, dish_id, quantity, _iso(_now())),
-        )
-    conn.commit()
+        conn.commit()
+    except sqlite3.OperationalError as e:
+        conn.rollback()
+        raise CommerceError("Database is busy, please retry", "database_locked") from e
+    except Exception:
+        conn.rollback()
+        raise
     cart = _cart_items(conn, cart_id)
     cart["cart_id"] = cart_id
     cart["restaurant_id"] = dish["restaurant_id"]
@@ -416,60 +448,72 @@ def set_item_quantity(uid: str, dish_id: str, quantity: int) -> dict:
     Decreasing/removing is always allowed. *Increasing* re-runs the same
     closed-restaurant + allergen + diet checks as add_to_cart.
     """
-    conn = db.get_conn()
-    cart = view_cart(uid)
-    if not cart["cart_id"]:
-        raise CommerceError("Your cart is empty", "empty")
     quantity = int(quantity)
-    if quantity <= 0:
-        conn.execute(
-            "DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
+    if abs(quantity) > MAX_QUANTITY:
+        raise CommerceError(f"Quantity {quantity} is out of range", "invalid_quantity")
+
+    conn = db.get_conn()
+    conn.execute("PRAGMA busy_timeout = 5000")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cart = view_cart(uid)
+        if not cart["cart_id"]:
+            raise CommerceError("Your cart is empty", "empty")
+        if quantity <= 0:
+            conn.execute(
+                "DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
+                (cart["cart_id"], dish_id),
+            )
+            conn.commit()
+            return view_cart(uid)
+
+        row = conn.execute(
+            "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?",
             (cart["cart_id"], dish_id),
+        ).fetchone()
+        if row is None:
+            raise CommerceError(f"Dish {dish_id} is not in your cart", "not_in_cart")
+        old_qty = row["quantity"]
+        if quantity > old_qty:
+            dish_row = conn.execute(
+                "SELECT * FROM dishes WHERE id=?", (dish_id,)
+            ).fetchone()
+            if not dish_row:
+                raise CommerceError(f"Dish {dish_id} not found", "not_found")
+            dish = _dish_row_to_dict(dish_row)
+            rest_row = conn.execute(
+                "SELECT * FROM restaurants WHERE id=?", (dish["restaurant_id"],)
+            ).fetchone()
+            if not rest_row:
+                raise CommerceError("Dish's restaurant not found", "not_found")
+            if not rest_row["is_open"]:
+                raise CommerceError(
+                    f"{rest_row['name']} is closed and cannot take orders", "closed"
+                )
+            user = _user(uid)
+            bad = violates_allergen(_load_allergens(user["allergens"]), dish)
+            if bad:
+                raise CommerceError(
+                    f"Cannot add {dish['name']}: it contains your allergen(s) {', '.join(bad)}",
+                    "allergen",
+                )
+            if not diet_allows(user["diet"], dish):
+                raise CommerceError(
+                    f"Cannot add {dish['name']}: it breaks your {user['diet']} diet",
+                    "diet",
+                )
+
+        conn.execute(
+            "UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
+            (quantity, cart["cart_id"], dish_id),
         )
         conn.commit()
-        return view_cart(uid)
-
-    row = conn.execute(
-        "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?",
-        (cart["cart_id"], dish_id),
-    ).fetchone()
-    if row is None:
-        raise CommerceError(f"Dish {dish_id} is not in your cart", "not_in_cart")
-    old_qty = row["quantity"]
-    if quantity > old_qty:
-        dish_row = conn.execute(
-            "SELECT * FROM dishes WHERE id=?", (dish_id,)
-        ).fetchone()
-        if not dish_row:
-            raise CommerceError(f"Dish {dish_id} not found", "not_found")
-        dish = _dish_row_to_dict(dish_row)
-        rest_row = conn.execute(
-            "SELECT * FROM restaurants WHERE id=?", (dish["restaurant_id"],)
-        ).fetchone()
-        if not rest_row:
-            raise CommerceError("Dish's restaurant not found", "not_found")
-        if not rest_row["is_open"]:
-            raise CommerceError(
-                f"{rest_row['name']} is closed and cannot take orders", "closed"
-            )
-        user = _user(uid)
-        bad = violates_allergen(_load_allergens(user["allergens"]), dish)
-        if bad:
-            raise CommerceError(
-                f"Cannot add {dish['name']}: it contains your allergen(s) {', '.join(bad)}",
-                "allergen",
-            )
-        if not diet_allows(user["diet"], dish):
-            raise CommerceError(
-                f"Cannot add {dish['name']}: it breaks your {user['diet']} diet",
-                "diet",
-            )
-
-    conn.execute(
-        "UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
-        (quantity, cart["cart_id"], dish_id),
-    )
-    conn.commit()
+    except sqlite3.OperationalError as e:
+        conn.rollback()
+        raise CommerceError("Database is busy, please retry", "database_locked") from e
+    except Exception:
+        conn.rollback()
+        raise
     return view_cart(uid)
 
 
@@ -596,6 +640,7 @@ def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
     confirmation id cannot both place an order.
     """
     conn = db.get_conn()
+    conn.execute("PRAGMA busy_timeout = 5000")
     try:
         conn.execute("BEGIN IMMEDIATE")
         user = _user(uid)
@@ -704,6 +749,9 @@ def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
             )
         conn.execute("UPDATE carts SET status='converted' WHERE id=?", (cart_id,))
         conn.commit()
+    except sqlite3.OperationalError as e:
+        conn.rollback()
+        raise CommerceError("Database is busy, please retry", "database_locked") from e
     except Exception:
         conn.rollback()
         raise
@@ -716,7 +764,6 @@ def get_order(order_id: str) -> dict:
     if not row:
         raise CommerceError(f"Order {order_id} not found", "not_found")
     o = dict(row)
-    o["status"] = o["status"]
     return o
 
 
@@ -803,6 +850,7 @@ def track_order(uid: str, order_id: str) -> dict:
 
 def cancel_order(uid: str, order_id: str) -> dict:
     conn = db.get_conn()
+    conn.execute("PRAGMA busy_timeout = 5000")
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -835,6 +883,9 @@ def cancel_order(uid: str, order_id: str) -> dict:
                 f"Cannot cancel an order already {o['status']}", "not_cancelable"
             )
         conn.commit()
+    except sqlite3.OperationalError as e:
+        conn.rollback()
+        raise CommerceError("Database is busy, please retry", "database_locked") from e
     except Exception:
         conn.rollback()
         raise
@@ -905,8 +956,8 @@ def advance_all_orders() -> int:
     ).fetchall()
     n = 0
     for r in rows:
-        _advance_order(conn, dict(r))
-        n += 1
+        if _advance_order(conn, dict(r)):
+            n += 1
     if n:
         conn.commit()
     return n

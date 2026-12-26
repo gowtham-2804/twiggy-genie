@@ -962,6 +962,294 @@ def test_agent_refusal_alternative_button_flow():
 
 
 # --------------------------------------------------------------------------- #
+# Fresh-eyes review fixes: honest edit/swap outcomes + rollback, profile-led
+# refusal, closed-restaurant removals, parser phrase/boundary tightening,
+# quantity bounds, HTTP/MCP layer coverage
+# --------------------------------------------------------------------------- #
+
+
+def test_parse_remove_phrase_and_conflict_boundaries():
+    parse_request = _agent_module().parse_request
+    # Multi-word removal phrases survive intact.
+    assert (
+        parse_request("swap the spicy paneer for something less spicy").remove_keyword
+        == "spicy paneer"
+    )
+    assert parse_request("remove the paneer from my cart").remove_keyword == "paneer"
+    assert parse_request("remove the paneer and add a dosa").remove_keyword == "paneer"
+    assert parse_request("drop the paneer").remove_keyword == "paneer"
+    # "drop me a dosa" is a serve request, not a removal.
+    assert parse_request("drop me a dosa").remove_keyword is None
+    # Conflict keywords are word-boundary matched: no "egg" inside
+    # "eggplant"/"eggetarian".
+    assert parse_request("order eggplant curry").dish_keyword == "curry"
+    assert parse_request("eggetarian biryani please").dish_keyword == "biryani"
+    # Alternative intent is anchored to the button/imperative phrasing.
+    assert parse_request("Yes, find a safe alternative").find_alternative is True
+    assert (
+        parse_request("is there an alternative to biryani?").find_alternative is False
+    )
+    assert parse_request("no alternative, just order a dosa").find_alternative is False
+
+
+def test_dish_breaks_profile_is_profile_driven():
+    agent_mod = _agent_module()
+
+    def breaks(diet, text):
+        fake = _FakeMCPClient()
+        agent = _fake_agent(fake)
+        agent.user = dict(agent.user, diet=diet)
+        return agent._dish_breaks_profile(agent_mod.parse_request(text))
+
+    # Jain + a normally-jain-friendly dish word must NOT blanket-refuse;
+    # search/filter will only surface jain-friendly variants.
+    assert breaks("jain", "jain dosa please") is False
+    assert breaks("jain", "jain paneer curry") is False
+    # Profile diet drives refusal even without diet words in the message.
+    assert breaks("veg", "chicken biryani") is True
+    assert breaks("veg", "egg fried rice") is True
+    assert breaks("eggetarian", "egg fried rice") is False
+    assert breaks("eggetarian", "chicken curry") is True
+    assert breaks("nonveg", "chicken biryani") is False
+    # ...but an explicit veg request in the message still refuses meat.
+    assert breaks("nonveg", "vegetarian chicken biryani") is True
+    assert breaks("veg", "paneer curry") is False
+
+
+def test_add_to_cart_removal_allowed_when_restaurant_closed():
+    conn = db.get_conn()
+    u, _ = _user("veg", [], "Bengaluru")
+    _add_one(u)
+    item = commerce.view_cart(u["id"])["items"][0]
+    conn.execute(
+        "UPDATE restaurants SET is_open=0 WHERE id=?", (item["restaurant_id"],)
+    )
+    conn.commit()
+    try:
+        # Adding is still blocked...
+        try:
+            commerce.add_to_cart(u["id"], item["dish_id"], 1)
+            assert False, "adding from a closed restaurant should be blocked"
+        except commerce.CommerceError as e:
+            assert e.code == "closed"
+        # ...but removing (negative quantity) is always allowed.
+        cart = commerce.add_to_cart(u["id"], item["dish_id"], -1)
+        assert cart["items"] == []
+    finally:
+        conn.execute(
+            "UPDATE restaurants SET is_open=1 WHERE id=?", (item["restaurant_id"],)
+        )
+        conn.commit()
+
+
+def test_quantity_bounds_enforced():
+    u, _ = _user("veg", [], "Bengaluru")
+    _add_one(u)
+    dish_id = commerce.view_cart(u["id"])["items"][0]["dish_id"]
+    for call in (
+        lambda: commerce.add_to_cart(u["id"], dish_id, 10000),
+        lambda: commerce.add_to_cart(u["id"], dish_id, -10000),
+        lambda: commerce.set_item_quantity(u["id"], dish_id, 10000),
+    ):
+        try:
+            call()
+            assert False, "out-of-range quantity should be rejected"
+        except commerce.CommerceError as e:
+            assert e.code == "invalid_quantity"
+
+
+def _swap_fake_class(fail_replacement=False):
+    class _SwapFake(_FakeMCPClient):
+        def call_tool(self, name, args):
+            if name == "view_cart":
+                self.calls.append((name, dict(args)))
+                cart = {
+                    "cart_id": "C1",
+                    "restaurant_id": "R001",
+                    "items": [
+                        {
+                            "dish_id": "P001",
+                            "name": "Paneer Butter Masala",
+                            "quantity": 1,
+                            "price": 300,
+                            "line_total": 300,
+                        },
+                        {
+                            "dish_id": "D0001",
+                            "name": "Masala Dosa",
+                            "quantity": 2,
+                            "price": 200,
+                            "line_total": 400,
+                        },
+                    ],
+                    "total": 700,
+                    "item_count": 3,
+                }
+                return {"ok": True, "cart": cart}
+            if name == "get_menu":
+                self.calls.append((name, dict(args)))
+                return {
+                    "ok": True,
+                    "restaurant": {"id": "R001", "name": "Testaurant"},
+                    "dishes": [
+                        {
+                            "id": "D0001",
+                            "name": "Masala Dosa",
+                            "veg_type": "veg",
+                            "jain_friendly": True,
+                            "spice_level": 5,
+                            "allergens": [],
+                            "price": 200,
+                            "rating": 4.5,
+                        },
+                        {
+                            "id": "I0001",
+                            "name": "Mild Idli",
+                            "veg_type": "veg",
+                            "jain_friendly": True,
+                            "spice_level": 1,
+                            "allergens": [],
+                            "price": 120,
+                            "rating": 4.9,
+                        },
+                    ],
+                }
+            if name == "add_to_cart":
+                self.calls.append((name, dict(args)))
+                if fail_replacement and args.get("dish_id") == "I0001":
+                    return {"ok": False, "error": "restaurant is closed"}
+                cart = {
+                    "cart_id": "C1",
+                    "restaurant_id": "R001",
+                    "items": [
+                        {
+                            "dish_id": "D0001",
+                            "name": "Masala Dosa",
+                            "quantity": 1,
+                            "price": 200,
+                            "line_total": 200,
+                        }
+                    ],
+                    "total": 200,
+                    "item_count": 1,
+                }
+                return {"ok": True, "cart": cart}
+            return super().call_tool(name, args)
+
+    return _SwapFake
+
+
+def test_swap_rolls_back_when_replacement_rejected():
+    fake = _swap_fake_class(fail_replacement=True)()
+    agent = _fake_agent(fake)
+    texts = _texts(list(agent.run("swap the dosa for something less spicy")))
+    adds = [(a["dish_id"], a["quantity"]) for n, a in fake.calls if n == "add_to_cart"]
+    # Remove dosa, replacement rejected, dosa re-added (rollback).
+    assert adds == [("D0001", -2), ("I0001", 2), ("D0001", 2)], adds
+    joined = " ".join(texts)
+    assert "couldn't complete that swap" in joined
+    assert "Swapped to a milder option" not in joined
+
+
+def test_edit_quantity_reports_failure():
+    class _FailAddFake(_FakeMCPClient):
+        def call_tool(self, name, args):
+            if name == "add_to_cart":
+                self.calls.append((name, dict(args)))
+                return {
+                    "ok": False,
+                    "error": "it contains your allergen(s) peanut",
+                }
+            return super().call_tool(name, args)
+
+    fake = _FailAddFake()
+    agent = _fake_agent(fake)
+    texts = _texts(list(agent.run("make it three")))
+    joined = " ".join(texts)
+    assert "couldn't update the quantity" in joined
+    assert "Updated quantities" not in joined
+
+
+def test_http_layer_session_and_auth_errors():
+    # Optional-dep guarded: needs fastapi (+ real httpx for TestClient).
+    # CI installs requirements, so this runs there; lightweight local
+    # runs without deps skip instead of failing.
+    try:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app import api as api_module
+        from app import genie_api as genie_module
+    except Exception:
+        return
+    app = FastAPI()
+    app.include_router(api_module.router)
+    app.include_router(genie_module.router)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    r = client.post(
+        "/api/genie/session",
+        json={
+            "email": "httplayer@example.com",
+            "name": "HTTP Test",
+            "password": "pw123456",
+            "diet": "veg",
+            "allergens": ["peanut"],
+            "city": "Bengaluru",
+        },
+    )
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+
+    # Wrong password on an existing email -> 401 with unified shape.
+    r = client.post(
+        "/api/genie/session",
+        json={"email": "httplayer@example.com", "password": "wrong-password"},
+    )
+    assert r.status_code == 401
+    assert r.json()["detail"]["code"] == "unauthenticated"
+
+    # Unauthenticated REST access -> 401 shape, not a bare string.
+    r = client.get("/api/cart")
+    assert r.status_code == 401
+    assert r.json()["detail"]["code"] == "unauthenticated"
+
+    # Authenticated reads work; unknown menu id -> 404 with code.
+    r = client.get(
+        "/api/restaurants?city=Bengaluru",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 200 and r.json()
+    r = client.get("/api/menu/R999nope", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "not_found"
+
+
+def test_mcp_tool_functions_error_shapes():
+    # Optional-dep guarded: needs the mcp package (installed in CI).
+    try:
+        from types import SimpleNamespace
+
+        from app import mcp_server
+    except Exception:
+        return
+    _u, token = _user("veg", [], "Bengaluru")
+    ctx = SimpleNamespace(headers={"authorization": f"Bearer {token}"})
+
+    bad = mcp_server.get_menu(ctx, "R999nope")
+    assert bad["ok"] is False and bad["code"] == "not_found"
+
+    good = mcp_server.get_menu(ctx, "R001")
+    assert good["restaurant"]["id"] == "R001" and good["dishes"]
+
+    found = mcp_server.search_restaurants(ctx, city="Bengaluru", limit=2)
+    assert found["count"] >= 1 and found["restaurants"]
+
+    denied = mcp_server.search_restaurants(SimpleNamespace(headers={}), city="X")
+    assert denied["ok"] is False and denied["code"] == "unauthenticated"
+
+
+# --------------------------------------------------------------------------- #
 # Run directly
 # --------------------------------------------------------------------------- #
 

@@ -260,7 +260,7 @@ def dishes(
 
 class AddItemBody(BaseModel):
     dish_id: str
-    quantity: int = 1
+    quantity: int = Field(default=1, ge=-1000, le=1000)
 
 
 @router.get("/cart")
