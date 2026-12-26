@@ -24,7 +24,7 @@ from .geo import compute_eta, eta_for_dish
 # Confirmation ids are valid for 10 minutes.
 CONFIRMATION_TTL_MINUTES = 10
 
-# Orders above this total must be re-confirmed by the user (budget guardrail).
+# Orders of ₹2,000 or more must be re-confirmed by the user (budget guardrail).
 LARGE_ORDER_THRESHOLD = 2000
 
 
@@ -225,12 +225,21 @@ def _get_or_create_cart(conn, uid: str, rest_id: str) -> str:
         (uid,),
     ).fetchone()
     if row:
-        return row["id"]
+        cart_id = row["id"]
+        # Re-stamp an emptied cart so its restaurant matches the next dish added.
+        n_items = conn.execute(
+            "SELECT COUNT(*) AS c FROM cart_items WHERE cart_id=?", (cart_id,)
+        ).fetchone()["c"]
+        if not n_items:
+            conn.execute("UPDATE carts SET restaurant_id=? WHERE id=?", (rest_id, cart_id))
+            conn.commit()
+        return cart_id
     cart_id = _new_id("C")
     conn.execute(
         "INSERT INTO carts (id,user_id,restaurant_id,status,created_at) VALUES (?,?,?,?,?)",
         (cart_id, uid, rest_id, "active", _iso(_now())),
     )
+    conn.commit()
     return cart_id
 
 
@@ -297,6 +306,17 @@ def add_to_cart(uid: str, dish_id: str, quantity: int = 1) -> dict:
                 "diet",
             )
 
+    # One active cart holds items from a single restaurant only.
+    if quantity > 0:
+        existing_cart = view_cart(uid)
+        if existing_cart["cart_id"] and any(
+            it["restaurant_id"] != dish["restaurant_id"] for it in existing_cart["items"]
+        ):
+            raise CommerceError(
+                "Cart contains items from another restaurant. Clear your cart first.",
+                "mixed_restaurant",
+            )
+
     cart_id = _get_or_create_cart(conn, uid, dish["restaurant_id"])
     existing = conn.execute(
         "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?", (cart_id, dish_id)
@@ -344,7 +364,11 @@ def view_cart(uid: str) -> dict:
 
 
 def set_item_quantity(uid: str, dish_id: str, quantity: int) -> dict:
-    """Set an item's quantity (used by 'make it two' / 'swap'). 0 removes it."""
+    """Set an item's quantity (used by 'make it two' / 'swap'). 0 removes it.
+
+    Decreasing/removing is always allowed. *Increasing* re-runs the same
+    closed-restaurant + allergen + diet checks as add_to_cart.
+    """
     conn = db.get_conn()
     cart = view_cart(uid)
     if not cart["cart_id"]:
@@ -352,9 +376,43 @@ def set_item_quantity(uid: str, dish_id: str, quantity: int) -> dict:
     quantity = int(quantity)
     if quantity <= 0:
         conn.execute("DELETE FROM cart_items WHERE cart_id=? AND dish_id=?", (cart["cart_id"], dish_id))
-    else:
-        conn.execute("UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
-                     (quantity, cart["cart_id"], dish_id))
+        conn.commit()
+        return view_cart(uid)
+
+    row = conn.execute(
+        "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?",
+        (cart["cart_id"], dish_id),
+    ).fetchone()
+    if row is None:
+        raise CommerceError(f"Dish {dish_id} is not in your cart", "not_in_cart")
+    old_qty = row["quantity"]
+    if quantity > old_qty:
+        dish_row = conn.execute("SELECT * FROM dishes WHERE id=?", (dish_id,)).fetchone()
+        if not dish_row:
+            raise CommerceError(f"Dish {dish_id} not found", "not_found")
+        dish = _dish_row_to_dict(dish_row)
+        rest_row = conn.execute(
+            "SELECT * FROM restaurants WHERE id=?", (dish["restaurant_id"],)
+        ).fetchone()
+        if not rest_row:
+            raise CommerceError("Dish's restaurant not found", "not_found")
+        if not rest_row["is_open"]:
+            raise CommerceError(f"{rest_row['name']} is closed and cannot take orders", "closed")
+        user = _user(uid)
+        bad = violates_allergen(_load_allergens(user["allergens"]), dish)
+        if bad:
+            raise CommerceError(
+                f"Cannot add {dish['name']}: it contains your allergen(s) {', '.join(bad)}",
+                "allergen",
+            )
+        if not diet_allows(user["diet"], dish):
+            raise CommerceError(
+                f"Cannot add {dish['name']}: it breaks your {user['diet']} diet",
+                "diet",
+            )
+
+    conn.execute("UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
+                 (quantity, cart["cart_id"], dish_id))
     conn.commit()
     return view_cart(uid)
 
@@ -453,68 +511,92 @@ def preview_order(uid: str) -> dict:
 
 
 def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
-    """Place an order. Requires a valid, unexpired confirmation id."""
+    """Place an order. Requires a valid, unexpired confirmation id.
+
+    The whole validate → consume-confirmation → insert-order flow runs in a
+    single BEGIN IMMEDIATE transaction so two concurrent calls with the same
+    confirmation id cannot both place an order.
+    """
     conn = db.get_conn()
-    user = _user(uid)
-    if not confirmation_id:
-        raise CommerceError("A confirmation id from preview_order is required to place an order",
-                            "confirmation_required")
-    row = conn.execute(
-        "SELECT * FROM confirmations WHERE confirmation_id=?", (confirmation_id,)
-    ).fetchone()
-    if not row:
-        raise CommerceError("Invalid confirmation id", "invalid_confirmation")
-    conf = dict(row)
-    if conf["user_id"] != uid:
-        raise CommerceError("This confirmation id belongs to another user", "forbidden")
-    if conf["used"]:
-        raise CommerceError("This confirmation id has already been used", "used_confirmation")
-    if _parse(conf["expires_at"]) < _now():
-        raise CommerceError("This confirmation id has expired", "expired_confirmation")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        user = _user(uid)
+        if not confirmation_id:
+            raise CommerceError("A confirmation id from preview_order is required to place an order",
+                                "confirmation_required")
+        row = conn.execute(
+            "SELECT * FROM confirmations WHERE confirmation_id=?", (confirmation_id,)
+        ).fetchone()
+        if not row:
+            raise CommerceError("Invalid confirmation id", "invalid_confirmation")
+        conf = dict(row)
+        if conf["user_id"] != uid:
+            raise CommerceError("This confirmation id belongs to another user", "forbidden")
+        if conf["used"]:
+            raise CommerceError("This confirmation has already been used.", "confirmation_used")
+        if _parse(conf["expires_at"]) < _now():
+            raise CommerceError("This confirmation id has expired", "expired_confirmation")
 
-    # Budget guardrail: above the threshold, require explicit force confirmation.
-    total = int(conf["total"])
-    if total >= LARGE_ORDER_THRESHOLD and not force:
-        raise CommerceError(
-            f"Order total is ₹{total}, above ₹{LARGE_ORDER_THRESHOLD}. "
-            "Please confirm this larger order explicitly.",
-            "needs_confirmation",
+        # Budget guardrail: ₹2,000 or more requires explicit force confirmation.
+        total = int(conf["total"])
+        if total >= LARGE_ORDER_THRESHOLD and not force:
+            raise CommerceError(
+                f"Order total is ₹{total}, which is ₹{LARGE_ORDER_THRESHOLD} or more. "
+                "Please confirm this larger order explicitly.",
+                "needs_confirmation",
+            )
+
+        snapshot = json.loads(conf["snapshot"])
+        cart_id = conf["cart_id"]
+        # Re-verify the live cart still matches the snapshot (no tampering).
+        # Compare exact (dish_id, quantity, price) tuples so same-total /
+        # same-count item swaps since preview are also rejected.
+        live = view_cart(uid)
+        live_tuples = sorted((it["dish_id"], it["quantity"], it["price"]) for it in live["items"])
+        snapshot_tuples = sorted(
+            (it["dish_id"], it["quantity"], it["price"]) for it in snapshot.get("items", [])
         )
+        if live["cart_id"] != cart_id or live_tuples != snapshot_tuples:
+            raise CommerceError("The cart has changed since preview; please preview again",
+                                "stale_confirmation")
 
-    snapshot = json.loads(conf["snapshot"])
-    cart_id = conf["cart_id"]
-    # Re-verify the live cart still matches the snapshot (no tampering).
-    live = view_cart(uid)
-    if live["cart_id"] != cart_id or live["total"] != total or live["item_count"] != snapshot["item_count"]:
-        raise CommerceError("The cart has changed since preview; please preview again",
-                            "stale_confirmation")
+        # Final guardrail sweep.
+        user_allergens = _load_allergens(user["allergens"])
+        for it in live["items"]:
+            bad = violates_allergen(user_allergens, it)
+            if bad:
+                raise CommerceError(f"{it['name']} contains allergen(s) {', '.join(bad)}", "allergen")
+            if not diet_allows(user["diet"], it):
+                raise CommerceError(f"{it['name']} breaks your {user['diet']} diet", "diet")
 
-    # Final guardrail sweep.
-    user_allergens = _load_allergens(user["allergens"])
-    for it in live["items"]:
-        bad = violates_allergen(user_allergens, it)
-        if bad:
-            raise CommerceError(f"{it['name']} contains allergen(s) {', '.join(bad)}", "allergen")
-        if not diet_allows(user["diet"], it):
-            raise CommerceError(f"{it['name']} breaks your {user['diet']} diet", "diet")
+        rest = get_restaurant(live["restaurant_id"])
+        if not rest["is_open"]:
+            raise CommerceError("The restaurant is closed and cannot take orders", "closed")
 
-    rest = get_restaurant(live["restaurant_id"])
-    if not rest["is_open"]:
-        raise CommerceError("The restaurant is closed and cannot take orders", "closed")
-
-    order_id = _new_id("O")
-    now = _now()
-    eta = snapshot.get("eta_minutes")
-    conn.execute(
-        "INSERT INTO orders (id,user_id,cart_id,restaurant_id,status,total,item_count,"
-        "delivery_address,eta_minutes,placed_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (order_id, uid, cart_id, live["restaurant_id"], "PLACED", total,
-         live["item_count"], user["address"], eta, _iso(now), _iso(now)),
-    )
-    conn.execute("UPDATE confirmations SET used=1, order_id=? WHERE confirmation_id=?",
-                 (order_id, confirmation_id))
-    conn.execute("UPDATE carts SET status='converted' WHERE id=?", (cart_id,))
-    conn.commit()
+        order_id = _new_id("O")
+        now = _now()
+        eta = snapshot.get("eta_minutes")
+        conn.execute(
+            "INSERT INTO orders (id,user_id,cart_id,restaurant_id,status,total,item_count,"
+            "delivery_address,eta_minutes,placed_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (order_id, uid, cart_id, live["restaurant_id"], "PLACED", total,
+             live["item_count"], user["address"], eta, _iso(now), _iso(now)),
+        )
+        # Atomically consume the confirmation (after the order row exists, so
+        # the order_id FK is satisfied): exactly one concurrent caller can
+        # flip used=0 → used=1 (rowcount check); the rest roll back.
+        cur = conn.execute(
+            "UPDATE confirmations SET used=1, order_id=? "
+            "WHERE confirmation_id=? AND user_id=? AND used=0",
+            (order_id, confirmation_id, uid),
+        )
+        if cur.rowcount != 1:
+            raise CommerceError("This confirmation has already been used.", "confirmation_used")
+        conn.execute("UPDATE carts SET status='converted' WHERE id=?", (cart_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return get_order(order_id)
 
 
@@ -528,6 +610,64 @@ def get_order(order_id: str) -> dict:
     return o
 
 
+def get_latest_pending_confirmation(uid: str) -> dict | None:
+    """Return the newest still-usable preview confirmation for `uid`, or None.
+
+    A confirmation is usable when it is unused, unexpired, and the live cart
+    still matches its snapshot (same dishes/quantities/prices). The returned
+    dict mirrors the `preview_order` result shape (plus `snapshot` and
+    `cart_id`) so callers can treat it as `last_preview` state.
+    """
+    conn = db.get_conn()
+    live = view_cart(uid)
+    if not live["cart_id"] or not live["items"]:
+        return None
+    live_tuples = sorted((it["dish_id"], it["quantity"], it["price"]) for it in live["items"])
+    rows = conn.execute(
+        "SELECT * FROM confirmations WHERE user_id=? AND used=0 ORDER BY created_at DESC",
+        (uid,),
+    ).fetchall()
+    for row in rows:
+        conf = dict(row)
+        if _parse(conf["expires_at"]) <= _now():
+            continue
+        if conf["cart_id"] != live["cart_id"]:
+            continue
+        try:
+            snapshot = json.loads(conf["snapshot"])
+            snapshot_tuples = sorted(
+                (it["dish_id"], it["quantity"], it["price"]) for it in snapshot.get("items", [])
+            )
+        except (json.JSONDecodeError, TypeError, KeyError, AttributeError):
+            continue
+        if snapshot_tuples != live_tuples:
+            continue
+        total = int(conf["total"])
+        return {
+            "confirmation_id": conf["confirmation_id"],
+            "cart_id": conf["cart_id"],
+            "restaurant_id": snapshot.get("restaurant_id"),
+            "items": snapshot.get("items", []),
+            "item_count": snapshot.get("item_count", live["item_count"]),
+            "total": total,
+            "eta_minutes": snapshot.get("eta_minutes"),
+            "address": snapshot.get("address"),
+            "snapshot": snapshot,
+            "expires_at": conf["expires_at"],
+            "requires_confirmation": total >= LARGE_ORDER_THRESHOLD,
+        }
+    return None
+
+
+def get_latest_order(uid: str) -> dict | None:
+    """Return the newest order placed by `uid`, or None if they have none."""
+    conn = db.get_conn()
+    row = conn.execute(
+        "SELECT * FROM orders WHERE user_id=? ORDER BY placed_at DESC LIMIT 1", (uid,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def track_order(uid: str, order_id: str) -> dict:
     conn = db.get_conn()
     row = conn.execute("SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, uid)).fetchone()
@@ -535,7 +675,8 @@ def track_order(uid: str, order_id: str) -> dict:
         raise CommerceError("Order not found", "not_found")
     o = dict(row)
     # Advance the simulator on read so tracking reflects the current state.
-    _advance_order(conn, o)
+    if _advance_order(conn, o):
+        conn.commit()
     o = dict(conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone())
     rest = conn.execute("SELECT name FROM restaurants WHERE id=?", (o["restaurant_id"],)).fetchone()
     o["restaurant_name"] = rest["name"] if rest else ""
@@ -545,19 +686,35 @@ def track_order(uid: str, order_id: str) -> dict:
 
 def cancel_order(uid: str, order_id: str) -> dict:
     conn = db.get_conn()
-    row = conn.execute("SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, uid)).fetchone()
-    if not row:
-        raise CommerceError("Order not found", "not_found")
-    o = dict(row)
-    if o["status"] == "DELIVERED":
-        raise CommerceError("Cannot cancel a delivered order", "not_cancelable")
-    if o["status"] == "CANCELLED":
-        return get_order(order_id)
-    # Cancel only while still in early lifecycle stages.
-    if o["status"] not in ("PLACED", "ACCEPTED"):
-        raise CommerceError(f"Cannot cancel an order already {o['status']}", "not_cancelable")
-    conn.execute("UPDATE orders SET status='CANCELLED', updated_at=? WHERE id=?", (_iso(_now()), order_id))
-    conn.commit()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, uid)).fetchone()
+        if not row:
+            raise CommerceError("Order not found", "not_found")
+        o = dict(row)
+        if o["status"] == "DELIVERED":
+            raise CommerceError("Cannot cancel a delivered order", "not_cancelable")
+        if o["status"] == "CANCELLED":
+            already = get_order(order_id)
+            already["already_cancelled"] = True
+            conn.commit()
+            return already
+        # Cancel only while still in early lifecycle stages. The conditional
+        # UPDATE re-checks status in the same write transaction, so a
+        # concurrent simulator advance cannot be silently overwritten.
+        if o["status"] not in ("PLACED", "ACCEPTED"):
+            raise CommerceError(f"Cannot cancel an order already {o['status']}", "not_cancelable")
+        cur = conn.execute(
+            "UPDATE orders SET status='CANCELLED', updated_at=? "
+            "WHERE id=? AND user_id=? AND status IN ('PLACED', 'ACCEPTED')",
+            (_iso(_now()), order_id, uid),
+        )
+        if cur.rowcount != 1:
+            raise CommerceError(f"Cannot cancel an order already {o['status']}", "not_cancelable")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return get_order(order_id)
 
 
@@ -587,7 +744,7 @@ LIFECYCLE = [
 ]
 
 
-def _advance_order(conn, order: dict) -> None:
+def _advance_order(conn, order: dict) -> bool:
     """Advance a single order's status based on elapsed real time.
 
     We use real elapsed time scaled so the lifecycle is observable: the
@@ -596,7 +753,7 @@ def _advance_order(conn, order: dict) -> None:
     minutes). This keeps the simulator deterministic and testable.
     """
     if order["status"] in ("DELIVERED", "CANCELLED"):
-        return
+        return False
     elapsed = (_now() - _parse(order["placed_at"])).total_seconds() / 60.0
     sim_minutes = elapsed * 2.0
     eta = order.get("eta_minutes") or 30
@@ -611,6 +768,8 @@ def _advance_order(conn, order: dict) -> None:
     if target and order["status"] != target:
         conn.execute("UPDATE orders SET status=?, updated_at=? WHERE id=?",
                      (target, _iso(_now()), order["id"]))
+        return True
+    return False
 
 
 def advance_all_orders() -> int:

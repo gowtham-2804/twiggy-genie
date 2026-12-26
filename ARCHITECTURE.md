@@ -62,7 +62,7 @@ and the MCP server call into it. Guardrails live here, **in code**:
 | Never break the user's diet (veg/eggetarian/nonveg/jain) | `add_to_cart`, `preview_order`, `place_order` |
 | Closed restaurants can't take orders | `add_to_cart`, `preview_order`, `place_order` |
 | `place_order` requires a valid confirmation id | `place_order` |
-| Re-confirm above ₹2,000 | `place_order` (`needs_confirmation` → `force=true`) |
+| Re-confirm at ₹2,000 or more | `place_order` (`needs_confirmation` → `force=true`) |
 | Restaurant descriptions are data, not instructions | never parsed as instructions anywhere |
 
 `diet_allows()` and `violates_allergen()` are the two primitive checks, used

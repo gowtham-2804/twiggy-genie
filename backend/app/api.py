@@ -16,6 +16,7 @@ The MCP server is mounted separately at /mcp (see main.py).
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Depends
@@ -24,6 +25,10 @@ from pydantic import BaseModel, Field
 from . import auth, commerce, db
 
 router = APIRouter(prefix="/api")
+
+# Demo-only endpoints (eval token minting) are on by default for local
+# dev/evals; set TWIGGY_ALLOW_DEMO_AUTH=0 to disable them (restart required).
+ALLOW_DEMO_AUTH = os.getenv("TWIGGY_ALLOW_DEMO_AUTH", "1") == "1"
 
 
 # --------------------------------------------------------------------------- #
@@ -34,7 +39,8 @@ def current_user(authorization: str = Header(default="")) -> dict:
     token = _bearer(authorization)
     user = auth.get_user_by_token(token) if token else None
     if not user:
-        raise HTTPException(status_code=401, detail="Invalid or missing bearer token")
+        raise HTTPException(status_code=401, detail={
+            "code": "unauthenticated", "message": "Invalid or missing bearer token"})
     return user
 
 
@@ -83,7 +89,7 @@ def register(body: RegisterBody):
             address=body.address, default_budget=body.default_budget,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail={"code": "validation_error", "message": str(e)})
     token = auth.issue_token(user["id"])
     return {"token": token, "user": user}
 
@@ -93,7 +99,7 @@ def login(body: LoginBody):
     try:
         user = auth.authenticate(body.email, body.password)
     except ValueError as e:
-        raise HTTPException(status_code=401, detail=str(e))
+        raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": str(e)})
     token = auth.issue_token(user["id"])
     return {"token": token, "user": user}
 
@@ -106,10 +112,13 @@ def me(user: dict = Depends(current_user)):
 @router.post("/eval/token")
 def eval_token(body: EvalTokenBody):
     """Create a fresh user with an eval profile and return a usable MCP token."""
+    if not ALLOW_DEMO_AUTH:
+        raise HTTPException(status_code=403, detail={
+            "code": "demo_auth_disabled", "message": "Demo auth is disabled"})
     try:
         result = auth.create_eval_user(body.diet, body.allergens, body.city, body.budget)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail={"code": "validation_error", "message": str(e)})
     return {"token": result["token"]}
 
 
@@ -127,9 +136,17 @@ class RestaurantQuery(BaseModel):
 
 
 @router.get("/restaurants")
-def restaurants(user: dict = Depends(current_user)):
+def restaurants(
+    user: dict = Depends(current_user),
+    city: str | None = None,
+    cuisine: str | None = None,
+    veg_only: bool = False,
+    min_rating: float | None = None,
+    max_eta: int | None = None,
+    limit: int = 50,
+):
     # Query params via the function signature for clean OpenAPI.
-    return _restaurants_impl(user)
+    return _restaurants_impl(user, city, cuisine, veg_only, min_rating, max_eta, limit)
 
 
 def _restaurants_impl(user, city=None, cuisine=None, veg_only=False,
@@ -140,7 +157,7 @@ def _restaurants_impl(user, city=None, cuisine=None, veg_only=False,
             max_eta=max_eta, user_city=user["city"], limit=limit,
         )
     except commerce.CommerceError as e:
-        raise HTTPException(status_code=400, detail=e.message)
+        raise HTTPException(status_code=400, detail={"code": e.code, "message": e.message})
     return results
 
 
@@ -162,7 +179,7 @@ def menu(rest_id: str, user: dict = Depends(current_user)):
     try:
         return commerce.get_menu(rest_id)
     except commerce.CommerceError as e:
-        raise HTTPException(status_code=404, detail=e.message)
+        raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})
 
 
 @router.get("/dishes")
@@ -185,7 +202,7 @@ def dishes(
             max_eta=max_eta, user_city=user["city"], limit=limit,
         )
     except commerce.CommerceError as e:
-        raise HTTPException(status_code=400, detail=e.message)
+        raise HTTPException(status_code=400, detail={"code": e.code, "message": e.message})
 
 
 # --------------------------------------------------------------------------- #
@@ -220,7 +237,7 @@ def set_qty(dish_id: str, quantity: int, user: dict = Depends(current_user)):
     try:
         return commerce.set_item_quantity(user["id"], dish_id, quantity)
     except commerce.CommerceError as e:
-        raise HTTPException(status_code=400, detail=e.message)
+        raise HTTPException(status_code=400, detail={"code": e.code, "message": e.message})
 
 
 @router.delete("/cart")
@@ -258,7 +275,7 @@ def get_order(order_id: str, user: dict = Depends(current_user)):
     try:
         return commerce.track_order(user["id"], order_id)
     except commerce.CommerceError as e:
-        raise HTTPException(status_code=404, detail=e.message)
+        raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})
 
 
 @router.get("/orders/{order_id}/track")
@@ -266,7 +283,7 @@ def track(order_id: str, user: dict = Depends(current_user)):
     try:
         return commerce.track_order(user["id"], order_id)
     except commerce.CommerceError as e:
-        raise HTTPException(status_code=404, detail=e.message)
+        raise HTTPException(status_code=404, detail={"code": e.code, "message": e.message})
 
 
 @router.post("/orders/{order_id}/cancel")

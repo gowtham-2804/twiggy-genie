@@ -91,10 +91,13 @@ def search_restaurants(
     user, err = _auth_or_error(ctx)
     if err:
         return err
-    results = commerce.search_restaurants(
-        city=city, cuisine=cuisine, veg_only=veg_only, min_rating=min_rating,
-        max_eta=max_eta, user_city=user["city"], limit=limit,
-    )
+    try:
+        results = commerce.search_restaurants(
+            city=city, cuisine=cuisine, veg_only=veg_only, min_rating=min_rating,
+            max_eta=max_eta, user_city=user["city"], limit=limit,
+        )
+    except commerce.CommerceError as e:
+        return {"ok": False, "error": e.message, "code": e.code}
     return {"count": len(results), "restaurants": [
         {
             "id": r["id"], "name": r["name"], "city": r["city"], "cuisine": r["cuisine"],
@@ -118,7 +121,10 @@ def get_menu(ctx: Context, restaurant_id: str) -> dict:
     user, err = _auth_or_error(ctx)
     if err:
         return err
-    data = commerce.get_menu(restaurant_id)
+    try:
+        data = commerce.get_menu(restaurant_id)
+    except commerce.CommerceError as e:
+        return {"ok": False, "error": e.message, "code": e.code}
     return {
         "restaurant": {
             "id": data["restaurant"]["id"], "name": data["restaurant"]["name"],
@@ -194,8 +200,8 @@ def preview_order(ctx: Context) -> dict:
     name="place_order",
     description=(
         "Place the order. Requires the confirmation id returned by preview_order. The "
-        "confirmation id must be valid, unexpired and belong to this user. Orders above "
-        "₹2000 need force=true to confirm the larger order."
+        "confirmation id must be valid, unexpired and belong to this user. Orders of "
+        "₹2000 or more need force=true to confirm the larger order."
     ),
 )
 def place_order(ctx: Context, confirmation_id: str, force: bool = False) -> dict:
