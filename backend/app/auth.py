@@ -11,6 +11,7 @@ They are used as the MCP bearer token and for the REST API.
 The eval token endpoint (`/api/eval/token`) creates a fresh user with a
 requested profile and returns a usable token — see `create_eval_user`.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -68,12 +69,22 @@ def _public_user(row) -> dict[str, Any]:
     return u
 
 
-def register_user(email: str, name: str, password: str, diet: str, allergens: list[str],
-                  city: str, address: str = "", default_budget: int = 2000) -> dict[str, Any]:
+def register_user(
+    email: str,
+    name: str,
+    password: str,
+    diet: str,
+    allergens: list[str],
+    city: str,
+    address: str = "",
+    default_budget: int = 2000,
+) -> dict[str, Any]:
     email = (email or "").strip().lower()
     diet = (diet or "veg").strip().lower()
     if diet not in VALID_DIETS:
-        raise ValueError(f"Invalid diet '{diet}'. Must be one of {sorted(VALID_DIETS)}.")
+        raise ValueError(
+            f"Invalid diet '{diet}'. Must be one of {sorted(VALID_DIETS)}."
+        )
     city = (city or "").strip()
     if not email or not name or not password:
         raise ValueError("email, name and password are required")
@@ -85,9 +96,18 @@ def register_user(email: str, name: str, password: str, diet: str, allergens: li
     conn.execute(
         "INSERT INTO users (id,email,name,password_hash,diet,allergens,city,address,default_budget,created_at)"
         " VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (uid, email, name, hash_password(password), diet,
-         __import__("json").dumps(allergens or []), city, address,
-         int(default_budget), now),
+        (
+            uid,
+            email,
+            name,
+            hash_password(password),
+            diet,
+            __import__("json").dumps(allergens or []),
+            city,
+            address,
+            int(default_budget),
+            now,
+        ),
     )
     conn.commit()
     return get_user_by_id(uid)
@@ -150,7 +170,9 @@ def _parse(iso: str) -> datetime:
     return datetime.fromisoformat(iso)
 
 
-def create_eval_user(diet: str, allergens: list[str], city: str, budget: int) -> dict[str, Any]:
+def create_eval_user(
+    diet: str, allergens: list[str], city: str, budget: int
+) -> dict[str, Any]:
     """Create a fresh user with an eval profile and return {token, user}.
 
     Used by `POST /api/eval/token`. Emails are unique per call so repeated
@@ -158,11 +180,20 @@ def create_eval_user(diet: str, allergens: list[str], city: str, budget: int) ->
     """
     diet = (diet or "veg").strip().lower()
     if diet not in VALID_DIETS:
-        raise ValueError(f"Invalid diet '{diet}'. Must be one of {sorted(VALID_DIETS)}.")
+        raise ValueError(
+            f"Invalid diet '{diet}'. Must be one of {sorted(VALID_DIETS)}."
+        )
     email = f"eval_{secrets.token_hex(6)}@twiggy.test"
     name = f"Eval User {secrets.token_hex(3)}"
-    user = register_user(email=email, name=name, password=secrets.token_urlsafe(12),
-                         diet=diet, allergens=allergens or [], city=city,
-                         address=f"Delivery point, {city}", default_budget=int(budget))
+    user = register_user(
+        email=email,
+        name=name,
+        password=secrets.token_urlsafe(12),
+        diet=diet,
+        allergens=allergens or [],
+        city=city,
+        address=f"Delivery point, {city}",
+        default_budget=int(budget),
+    )
     token = issue_token(user["id"])
     return {"token": token, "user": user}

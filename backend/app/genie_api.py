@@ -11,13 +11,13 @@ Endpoints:
   POST /api/genie/chat     — stream agent events (SSE) for a message
   GET  /api/genie/cart     — current cart (for the live cart panel)
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import os
 import secrets
-from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -70,26 +70,59 @@ def session(body: SessionBody):
             # Wrong password for an existing account must not fall through to
             # register_user() (duplicate-email crash); unknown emails only
             # auto-register when demo auth is enabled.
-            existing = db.get_conn().execute(
-                "SELECT id FROM users WHERE email=?",
-                ((body.email or "").strip().lower(),),
-            ).fetchone()
+            existing = (
+                db.get_conn()
+                .execute(
+                    "SELECT id FROM users WHERE email=?",
+                    ((body.email or "").strip().lower(),),
+                )
+                .fetchone()
+            )
             if existing is not None:
-                raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "Invalid email or password"})
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "code": "unauthenticated",
+                        "message": "Invalid email or password",
+                    },
+                )
             if not ALLOW_DEMO_AUTH:
-                raise HTTPException(status_code=403, detail={"code": "demo_auth_disabled", "message": "Demo auth is disabled"})
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "demo_auth_disabled",
+                        "message": "Demo auth is disabled",
+                    },
+                )
             user = auth.register_user(
-                email=body.email, name=body.name, password=body.password,
-                diet=body.diet, allergens=body.allergens, city=body.city,
-                address=body.address, default_budget=body.default_budget)
+                email=body.email,
+                name=body.name,
+                password=body.password,
+                diet=body.diet,
+                allergens=body.allergens,
+                city=body.city,
+                address=body.address,
+                default_budget=body.default_budget,
+            )
     else:
         if not ALLOW_DEMO_AUTH:
-            raise HTTPException(status_code=403, detail={"code": "demo_auth_disabled", "message": "Demo auth is disabled"})
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "demo_auth_disabled",
+                    "message": "Demo auth is disabled",
+                },
+            )
         user = auth.register_user(
             email=f"genie_{secrets.token_hex(4)}@twiggy.test",
-            name=body.name, password=body.password, diet=body.diet,
-            allergens=body.allergens, city=body.city, address=body.address,
-            default_budget=body.default_budget)
+            name=body.name,
+            password=body.password,
+            diet=body.diet,
+            allergens=body.allergens,
+            city=body.city,
+            address=body.address,
+            default_budget=body.default_budget,
+        )
     token = auth.issue_token(user["id"])
     return {"token": token, "user": user}
 
@@ -99,7 +132,13 @@ def cart(authorization: str = Header(default="")):
     token = _bearer(authorization)
     user = auth.get_user_by_token(token) if token else None
     if not user:
-        raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "Invalid or missing bearer token"})
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "unauthenticated",
+                "message": "Invalid or missing bearer token",
+            },
+        )
     return commerce.view_cart(user["id"])
 
 
@@ -109,7 +148,13 @@ def chat(body: ChatBody, authorization: str = Header(default="")):
     token = _bearer(authorization)
     user = auth.get_user_by_token(token) if token else None
     if not user:
-        raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "Invalid or missing bearer token"})
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "unauthenticated",
+                "message": "Invalid or missing bearer token",
+            },
+        )
 
     client = MCPClient(os.getenv("TWIGGY_MCP_URL", "http://localhost:8000/mcp"), token)
     agent = GenieAgent(client, user)
@@ -123,8 +168,9 @@ def chat(body: ChatBody, authorization: str = Header(default="")):
             if latest_order:
                 agent.last_order_id = latest_order["id"]
             for ev in agent.run(body.message):
-                payload = json.dumps({"type": ev.type, "data": ev.data},
-                                     ensure_ascii=False)
+                payload = json.dumps(
+                    {"type": ev.type, "data": ev.data}, ensure_ascii=False
+                )
                 yield f"data: {payload}\n\n"
         except Exception as e:  # pragma: no cover - surface errors to the UI
             logger.exception("Genie chat stream failed for user %s", user.get("id"))

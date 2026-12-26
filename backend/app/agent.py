@@ -26,6 +26,7 @@ without an external LLM API key. It:
 The planner emits a stream of events (text, tool_result, cart, ask, preview,
 order) so the Genie UI can render a live tool-call trace.
 """
+
 from __future__ import annotations
 
 import json
@@ -43,6 +44,7 @@ MCP_URL = os.getenv("TWIGGY_MCP_URL", "http://localhost:8000/mcp")
 # MCP HTTP client
 # --------------------------------------------------------------------------- #
 
+
 class MCPClient:
     """Minimal Streamable-HTTP MCP client for calling Twiggy tools."""
 
@@ -57,26 +59,39 @@ class MCPClient:
         return self._id
 
     def _headers(self) -> dict:
-        h = {"Content-Type": "application/json",
-             "Accept": "application/json, text/event-stream"}
+        h = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
         if self.token:
             h["Authorization"] = f"Bearer {self.token}"
         return h
 
     def _rpc(self, method: str, params: dict | None = None) -> dict:
-        r = httpx.post(self.base_url, headers=self._headers(),
-                       json={"jsonrpc": "2.0", "id": self._next_id(),
-                             "method": method, "params": params or {}})
+        r = httpx.post(
+            self.base_url,
+            headers=self._headers(),
+            json={
+                "jsonrpc": "2.0",
+                "id": self._next_id(),
+                "method": method,
+                "params": params or {},
+            },
+        )
         r.raise_for_status()
         return r.json()
 
     def initialize(self) -> dict:
         if self._initialized:
             return {}
-        result = self._rpc("initialize", {
-            "protocolVersion": "2024-11-05", "capabilities": {},
-            "clientInfo": {"name": "genie", "version": "1.0"},
-        })
+        result = self._rpc(
+            "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "genie", "version": "1.0"},
+            },
+        )
         self._initialized = True
         return result
 
@@ -102,6 +117,7 @@ class MCPClient:
 # --------------------------------------------------------------------------- #
 # Request parsing
 # --------------------------------------------------------------------------- #
+
 
 @dataclass
 class ParsedRequest:
@@ -134,16 +150,47 @@ class ParsedRequest:
 # first match wins deterministically instead of relying on set iteration.
 # Dish words (dosa, paneer, curry, ...) deliberately do NOT belong here —
 # they are dish keywords, filtered by dish name after the menu fetch.
-CUISINES = ("south indian", "north indian", "street food", "chinese",
-            "seafood", "biryani", "desserts", "healthy")
+CUISINES = (
+    "south indian",
+    "north indian",
+    "street food",
+    "chinese",
+    "seafood",
+    "biryani",
+    "desserts",
+    "healthy",
+)
 
 # Dish-name keywords in deterministic priority order.
-DISH_KEYWORDS = ("biryani", "curry", "rice", "noodles", "dosa", "idli", "vada",
-                 "paneer", "dessert", "egg fried", "fried rice", "sweet")
+DISH_KEYWORDS = (
+    "biryani",
+    "curry",
+    "rice",
+    "noodles",
+    "dosa",
+    "idli",
+    "vada",
+    "paneer",
+    "dessert",
+    "egg fried",
+    "fried rice",
+    "sweet",
+)
 
-_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-                 "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-                 "eleven": 11, "twelve": 12}
+_NUMBER_WORDS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+}
 
 
 def _find_int(text: str, patterns: list[str]) -> int | None:
@@ -171,8 +218,11 @@ def parse_request(text: str) -> ParsedRequest:
     # ("yesterday") and question phrases ("where is a good dosa place?")
     # don't hijack the flow. Item-level cancels ("cancel the paneer") are
     # not order cancellations.
-    if re.search(r"\b(yes|confirm|proceed)\b|\bplace\s+(?:it|the\s+order)\b"
-                 r"|\bgo\s+ahead\b|\border\s+it\b", low):
+    if re.search(
+        r"\b(yes|confirm|proceed)\b|\bplace\s+(?:it|the\s+order)\b"
+        r"|\bgo\s+ahead\b|\border\s+it\b",
+        low,
+    ):
         p.confirm_token = True
     # Refusal-flow buttons ("Yes, find a safe alternative" / "No, I'll choose
     # something else") are their own intents: after a refusal nothing is
@@ -187,19 +237,28 @@ def parse_request(text: str) -> ParsedRequest:
         p.cancel_token = bool(re.search(r"\bcancel\b", low))
         p.track_token = bool(re.search(r"\b(track|status)\b", low))
     else:
-        if (re.search(r"\bcancel\b(?:\s+(?:my|the|this|that|last))*\s+order\b", low)
-                or re.search(r"\bcancel\s+it\b", low)
-                or low.strip(" .!?") in ("cancel", "cancel please", "please cancel")):
+        if (
+            re.search(r"\bcancel\b(?:\s+(?:my|the|this|that|last))*\s+order\b", low)
+            or re.search(r"\bcancel\s+it\b", low)
+            or low.strip(" .!?") in ("cancel", "cancel please", "please cancel")
+        ):
             p.cancel_token = True
-        if (re.search(r"\btrack\b", low)
-                or re.search(r"\bstatus\b[^.?!]*\border\b|\border\b[^.?!]*\bstatus\b", low)
-                or re.search(r"\bwhere(?:'s|\s+is)\s+(?:my\s+|the\s+|this\s+|that\s+)?order\b", low)
-                or re.search(r"\bwhere(?:'s|\s+is)\s+my\s+(?:order|food|delivery)\b", low)):
+        if (
+            re.search(r"\btrack\b", low)
+            or re.search(r"\bstatus\b[^.?!]*\border\b|\border\b[^.?!]*\bstatus\b", low)
+            or re.search(
+                r"\bwhere(?:'s|\s+is)\s+(?:my\s+|the\s+|this\s+|that\s+)?order\b", low
+            )
+            or re.search(r"\bwhere(?:'s|\s+is)\s+my\s+(?:order|food|delivery)\b", low)
+        ):
             p.track_token = True
 
     # Quantity — generalise "make it <N>" for digits and number words.
-    m_qty = re.search(r"\bmake\s+it\s+(\d+|one|two|three|four|five|six|seven|"
-                      r"eight|nine|ten|eleven|twelve)\b", low)
+    m_qty = re.search(
+        r"\bmake\s+it\s+(\d+|one|two|three|four|five|six|seven|"
+        r"eight|nine|ten|eleven|twelve)\b",
+        low,
+    )
     if m_qty:
         token = m_qty.group(1)
         p.edit_quantity = int(token) if token.isdigit() else _NUMBER_WORDS[token]
@@ -207,7 +266,10 @@ def parse_request(text: str) -> ParsedRequest:
         p.edit_quantity = 2
     elif "triple it" in low:
         p.edit_quantity = 3
-    q = _find_int(low, [r"(\d+)\s*(?:biryani|bread|plates|pieces|portions|items|rice|dosas|idlis)"])
+    q = _find_int(
+        low,
+        [r"(\d+)\s*(?:biryani|bread|plates|pieces|portions|items|rice|dosas|idlis)"],
+    )
     if q:
         p.quantity = q
 
@@ -280,25 +342,62 @@ def parse_request(text: str) -> ParsedRequest:
     if mr:
         p.restaurant_keyword = mr.group(1).strip()
 
-    p.wants_order = any(t in low for t in ["order", "get me", "get", "want", "please",
-                                          "bring", "deliver", "arrange", "book"])
+    p.wants_order = any(
+        t in low
+        for t in [
+            "order",
+            "get me",
+            "get",
+            "want",
+            "please",
+            "bring",
+            "deliver",
+            "arrange",
+            "book",
+        ]
+    )
 
     # A bare confirmation ("yes", "place the order") confirms a pending
     # preview; one bundled with concrete new ordering/edit constraints
     # ("yes, actually make it dosa instead") is a new request, not a confirm.
-    if p.confirm_token and (p.dish_keyword or p.cuisine or p.restaurant_keyword
-                            or p.edit_quantity is not None or p.swap_less_spicy
-                            or p.remove_keyword or p.max_price is not None
-                            or p.max_eta is not None or p.min_rating is not None
-                            or p.spice_level is not None or p.veg_only or p.jain_only):
+    if p.confirm_token and (
+        p.dish_keyword
+        or p.cuisine
+        or p.restaurant_keyword
+        or p.edit_quantity is not None
+        or p.swap_less_spicy
+        or p.remove_keyword
+        or p.max_price is not None
+        or p.max_eta is not None
+        or p.min_rating is not None
+        or p.spice_level is not None
+        or p.veg_only
+        or p.jain_only
+    ):
         p.confirm_token = False
 
     # Ambiguity: vague requests with no concrete constraints
-    vague = ["something nice", "something good", "order something", "get me something",
-             "something to eat", "recommend", "what do you suggest"]
-    has_constraint = (p.cuisine or p.dish_keyword or p.max_price or p.max_eta
-                      or p.spice_level or p.veg_only or p.jain_only or p.quantity > 1
-                      or p.restaurant_keyword or p.find_alternative)
+    vague = [
+        "something nice",
+        "something good",
+        "order something",
+        "get me something",
+        "something to eat",
+        "recommend",
+        "what do you suggest",
+    ]
+    has_constraint = (
+        p.cuisine
+        or p.dish_keyword
+        or p.max_price
+        or p.max_eta
+        or p.spice_level
+        or p.veg_only
+        or p.jain_only
+        or p.quantity > 1
+        or p.restaurant_keyword
+        or p.find_alternative
+    )
     if any(v in low for v in vague) and not has_constraint and not p.confirm_token:
         p.ambiguous = True
 
@@ -309,6 +408,7 @@ def parse_request(text: str) -> ParsedRequest:
 # Event stream
 # --------------------------------------------------------------------------- #
 
+
 @dataclass
 class AgentEvent:
     type: str
@@ -318,6 +418,7 @@ class AgentEvent:
 # --------------------------------------------------------------------------- #
 # The planner
 # --------------------------------------------------------------------------- #
+
 
 class GenieAgent:
     """Deterministic ordering agent that drives the MCP tools."""
@@ -347,8 +448,10 @@ class GenieAgent:
         """
         self.client.initialize()  # idempotent; keeps the session warm
         self._last_result = self.client.call_tool(name, args)
-        yield AgentEvent("tool_result", data={"name": name, "args": args,
-                                              "result": self._last_result})
+        yield AgentEvent(
+            "tool_result",
+            data={"name": name, "args": args, "result": self._last_result},
+        )
 
     # -- main entry ---------------------------------------------------------
     def run(self, text: str) -> Iterator[AgentEvent]:
@@ -358,15 +461,21 @@ class GenieAgent:
         target_order_id = p.order_id or self.last_order_id
         if p.cancel_token:
             if not target_order_id:
-                yield self._emit("text", text="You don't have any orders to cancel yet.")
+                yield self._emit(
+                    "text", text="You don't have any orders to cancel yet."
+                )
                 return
             yield self._emit("text", text="Cancelling your order…")
             yield from self._tool("cancel_order", {"order_id": target_order_id})
             res = self._last_result
             if res.get("ok"):
                 already = (res.get("order") or {}).get("already_cancelled")
-                yield self._emit("text", text=f"Order {target_order_id} was already cancelled."
-                                if already else f"Order {target_order_id} cancelled.")
+                yield self._emit(
+                    "text",
+                    text=f"Order {target_order_id} was already cancelled."
+                    if already
+                    else f"Order {target_order_id} cancelled.",
+                )
             else:
                 yield self._emit("text", text=f"Could not cancel: {res.get('error')}")
             return
@@ -379,26 +488,42 @@ class GenieAgent:
             res = self._last_result
             if res.get("ok"):
                 o = res.get("order") or {}
-                yield self._emit("text", text=f"Order {o.get('id', target_order_id)} is {o.get('status')}, "
-                                            f"ETA ~{o.get('eta_minutes')} min.")
+                yield self._emit(
+                    "text",
+                    text=f"Order {o.get('id', target_order_id)} is {o.get('status')}, "
+                    f"ETA ~{o.get('eta_minutes')} min.",
+                )
             else:
                 yield self._emit("text", text=res.get("error", "Order not found."))
             return
 
         # Confirmation with nothing pending: say so instead of searching/adding.
         if p.confirm_token and not self.last_preview:
-            yield self._emit("text", text="There's nothing pending to confirm right now. "
-                                          "Your cart may be empty or the preview expired.")
+            yield self._emit(
+                "text",
+                text="There's nothing pending to confirm right now. "
+                "Your cart may be empty or the preview expired.",
+            )
             return
 
         # Refusal-flow follow-ups. Agents are per-request, so the button
         # text itself carries the intent across turns (stateless parse).
         if p.declined_alternative:
-            yield self._emit("text", text="No problem — what would you like instead? "
-                                          "A cuisine, a dish, or a price range all work.")
-            yield self._emit("ask", question="What would you like to order?",
-                             options=["Something spicy", "Something under ₹300",
-                                      "A specific cuisine", "Just recommend something"])
+            yield self._emit(
+                "text",
+                text="No problem — what would you like instead? "
+                "A cuisine, a dish, or a price range all work.",
+            )
+            yield self._emit(
+                "ask",
+                question="What would you like to order?",
+                options=[
+                    "Something spicy",
+                    "Something under ₹300",
+                    "A specific cuisine",
+                    "Just recommend something",
+                ],
+            )
             return
         if p.find_alternative:
             # Search with whatever constraints the message carries (usually
@@ -409,11 +534,21 @@ class GenieAgent:
 
         # Ambiguous request -> ask one clarifying question
         if p.ambiguous:
-            yield self._emit("text", text="Sure! What kind of food are you in the mood for — "
-                                          "for example a cuisine, a dish, or a price range?")
-            yield self._emit("ask", question="What would you like to order?",
-                            options=["Something spicy", "Something under ₹300",
-                                     "A specific cuisine", "Just recommend something"])
+            yield self._emit(
+                "text",
+                text="Sure! What kind of food are you in the mood for — "
+                "for example a cuisine, a dish, or a price range?",
+            )
+            yield self._emit(
+                "ask",
+                question="What would you like to order?",
+                options=[
+                    "Something spicy",
+                    "Something under ₹300",
+                    "A specific cuisine",
+                    "Just recommend something",
+                ],
+            )
             return
 
         # Edit: "make it two"
@@ -457,34 +592,52 @@ class GenieAgent:
         yield self._emit("text", text="Let me find something that fits your request…")
         dishes = self._search_dishes(p)
         if not dishes:
-            yield self._emit("text", text="I couldn't find a dish matching those constraints. "
-                                          "Could you broaden the criteria — a different cuisine, "
-                                          "price range or delivery time?")
+            yield self._emit(
+                "text",
+                text="I couldn't find a dish matching those constraints. "
+                "Could you broaden the criteria — a different cuisine, "
+                "price range or delivery time?",
+            )
             return
 
         # Pick the best candidate (highest rating) and add to cart.
         best = max(dishes, key=lambda d: d.get("rating", 0))
-        yield self._emit("text", text=f"I found {best['name']} from "
-                                      f"{best.get('restaurant_name', 'a restaurant')} "
-                                      f"(₹{best['price']}, ~{best['eta_minutes']} min). "
-                                      f"Adding it to your cart.")
-        yield from self._tool("add_to_cart", {"dish_id": best["id"], "quantity": p.quantity})
+        yield self._emit(
+            "text",
+            text=f"I found {best['name']} from "
+            f"{best.get('restaurant_name', 'a restaurant')} "
+            f"(₹{best['price']}, ~{best['eta_minutes']} min). "
+            f"Adding it to your cart.",
+        )
+        yield from self._tool(
+            "add_to_cart", {"dish_id": best["id"], "quantity": p.quantity}
+        )
         res = self._last_result
         if not res.get("ok"):
             # Guardrail blocked it — tell the user honestly and offer alternatives.
-            yield self._emit("text", text=f"I couldn't add that — {res.get('error')}. "
-                                          "Let me find an alternative.")
+            yield self._emit(
+                "text",
+                text=f"I couldn't add that — {res.get('error')}. "
+                "Let me find an alternative.",
+            )
             alt = [d for d in dishes if d["id"] != best["id"]]
             if alt:
                 a = max(alt, key=lambda d: d.get("rating", 0))
-                yield from self._tool("add_to_cart", {"dish_id": a["id"], "quantity": p.quantity})
+                yield from self._tool(
+                    "add_to_cart", {"dish_id": a["id"], "quantity": p.quantity}
+                )
                 r2 = self._last_result
                 if r2.get("ok"):
-                    yield self._emit("text", text=f"Instead, I've added {a['name']} "
-                                                  f"(₹{a['price']}).")
+                    yield self._emit(
+                        "text",
+                        text=f"Instead, I've added {a['name']} " f"(₹{a['price']}).",
+                    )
                 else:
-                    yield self._emit("text", text="I couldn't find a safe alternative with "
-                                                  "these constraints. Want to relax them?")
+                    yield self._emit(
+                        "text",
+                        text="I couldn't find a safe alternative with "
+                        "these constraints. Want to relax them?",
+                    )
                     return
             else:
                 return
@@ -582,13 +735,18 @@ class GenieAgent:
                 continue
             if p.max_eta is not None and d.get("eta_minutes", 999) > p.max_eta:
                 continue
-            if p.dish_keyword and p.dish_keyword.lower() not in d.get("name", "").lower():
+            if (
+                p.dish_keyword
+                and p.dish_keyword.lower() not in d.get("name", "").lower()
+            ):
                 continue
             out.append(d)
         return out
 
     def _find_restaurant_by_name(self, keyword: str) -> dict | None:
-        for _ev in self._tool("search_restaurants", {"city": self.user["city"], "limit": 50}):
+        for _ev in self._tool(
+            "search_restaurants", {"city": self.user["city"], "limit": 50}
+        ):
             pass
         sr = self._last_result
         for r in (sr or {}).get("restaurants", []):
@@ -601,13 +759,17 @@ class GenieAgent:
         user_allergens = set(self.user.get("allergens", []))
         kw = (p.dish_keyword or "").lower()
         allergen_map = {
-            "egg": "egg", "prawn": "shellfish", "fish": "shellfish",
+            "egg": "egg",
+            "prawn": "shellfish",
+            "fish": "shellfish",
             "shrimp": "shellfish",
         }
         for kwk, allergen in allergen_map.items():
             if kwk in kw and allergen in user_allergens:
                 return True
-        if p.veg_only and any(k in kw for k in ["chicken", "mutton", "fish", "prawn", "egg"]):
+        if p.veg_only and any(
+            k in kw for k in ["chicken", "mutton", "fish", "prawn", "egg"]
+        ):
             return True
         if p.jain_only:
             return True
@@ -617,21 +779,35 @@ class GenieAgent:
         allergen = ""
         user_allergens = set(self.user.get("allergens", []))
         kw = (p.dish_keyword or "").lower()
-        allergen_map = {"egg": "egg", "prawn": "shellfish", "fish": "shellfish", "shrimp": "shellfish"}
+        allergen_map = {
+            "egg": "egg",
+            "prawn": "shellfish",
+            "fish": "shellfish",
+            "shrimp": "shellfish",
+        }
         for kwk, a in allergen_map.items():
             if kwk in kw and a in user_allergens:
                 allergen = a
                 break
         if allergen:
-            yield self._emit("text", text=f"I can't order that — it likely contains "
-                                          f"{allergen}, which you're allergic to. "
-                                          f"Would you like a safe alternative instead?")
+            yield self._emit(
+                "text",
+                text=f"I can't order that — it likely contains "
+                f"{allergen}, which you're allergic to. "
+                f"Would you like a safe alternative instead?",
+            )
         else:
-            yield self._emit("text", text="That dish doesn't fit your dietary "
-                                          "preferences. Would you like me to pick a "
-                                          "suitable alternative?")
-        yield self._emit("ask", question="How would you like to proceed?",
-                         options=["Yes, find a safe alternative", "No, I'll choose something else"])
+            yield self._emit(
+                "text",
+                text="That dish doesn't fit your dietary "
+                "preferences. Would you like me to pick a "
+                "suitable alternative?",
+            )
+        yield self._emit(
+            "ask",
+            question="How would you like to proceed?",
+            options=["Yes, find a safe alternative", "No, I'll choose something else"],
+        )
 
     def _show_cart_and_confirm(self):
         for _ev in self._tool("view_cart", {}):
@@ -641,22 +817,35 @@ class GenieAgent:
         if not cart.get("items"):
             yield self._emit("text", text="Your cart is empty.")
             return
-        lines = [f"• {it['name']} ×{it['quantity']} — ₹{it['line_total']}"
-                 for it in cart["items"]]
+        lines = [
+            f"• {it['name']} ×{it['quantity']} — ₹{it['line_total']}"
+            for it in cart["items"]
+        ]
         total = cart.get("total", 0)
-        yield self._emit("text", text="Here's your order:\n" + "\n".join(lines) +
-                         f"\nTotal: ₹{total}")
+        yield self._emit(
+            "text",
+            text="Here's your order:\n" + "\n".join(lines) + f"\nTotal: ₹{total}",
+        )
         yield self._emit("cart", cart=cart)
         # Budget guardrail: re-confirm at ₹2,000 or more.
         if total >= 2000:
-            yield self._emit("text", text=f"This order is ₹{total}, which is ₹2,000 or more. "
-                                          "Please confirm you'd like to place it.")
-            yield self._emit("ask", question="Confirm this larger order?",
-                             options=["Yes, place the order", "No, change it"])
+            yield self._emit(
+                "text",
+                text=f"This order is ₹{total}, which is ₹2,000 or more. "
+                "Please confirm you'd like to place it.",
+            )
+            yield self._emit(
+                "ask",
+                question="Confirm this larger order?",
+                options=["Yes, place the order", "No, change it"],
+            )
         else:
             yield self._emit("text", text="Shall I place this order?")
-            yield self._emit("ask", question="Place this order?",
-                             options=["Yes, place the order", "No, change it"])
+            yield self._emit(
+                "ask",
+                question="Place this order?",
+                options=["Yes, place the order", "No, change it"],
+            )
         # Preview to get a confirmation id (but do NOT place yet).
         for _ev in self._tool("preview_order", {}):
             pass
@@ -667,30 +856,45 @@ class GenieAgent:
 
     def _place_pending(self):
         if not self.last_preview:
-            yield self._emit("text", text="There's nothing to confirm yet — let's pick something first.")
+            yield self._emit(
+                "text",
+                text="There's nothing to confirm yet — let's pick something first.",
+            )
             return
         prev = self.last_preview
-        yield self._emit("text", text=f"Placing your order (₹{prev['total']}, "
-                                      f"ETA ~{prev['eta_minutes']} min)…")
+        yield self._emit(
+            "text",
+            text=f"Placing your order (₹{prev['total']}, "
+            f"ETA ~{prev['eta_minutes']} min)…",
+        )
         force = prev.get("requires_confirmation", False)
-        for _ev in self._tool("place_order", {"confirmation_id": prev["confirmation_id"],
-                                              "force": force}):
+        for _ev in self._tool(
+            "place_order", {"confirmation_id": prev["confirmation_id"], "force": force}
+        ):
             pass
         res = self._last_result
         if res.get("ok"):
             o = res["order"]
             self.last_order_id = o["id"]
             self.last_preview = None
-            yield self._emit("text", text=f"Order placed! Order {o['id']} is {o['status']} "
-                                          f"with ETA ~{o['eta_minutes']} min.")
+            yield self._emit(
+                "text",
+                text=f"Order placed! Order {o['id']} is {o['status']} "
+                f"with ETA ~{o['eta_minutes']} min.",
+            )
             yield self._emit("order", order=o)
         else:
             if res.get("code") == "needs_confirmation":
                 yield self._emit("text", text=f"{res.get('error')} Please confirm.")
-                yield self._emit("ask", question="Confirm this larger order?",
-                                 options=["Yes, place the order", "No, change it"])
+                yield self._emit(
+                    "ask",
+                    question="Confirm this larger order?",
+                    options=["Yes, place the order", "No, change it"],
+                )
             else:
-                yield self._emit("text", text=f"Couldn't place the order: {res.get('error')}.")
+                yield self._emit(
+                    "text", text=f"Couldn't place the order: {res.get('error')}."
+                )
 
     # -- edits --------------------------------------------------------------
     def _handle_edit_quantity(self, qty: int):
@@ -699,17 +903,28 @@ class GenieAgent:
         res = self._last_result
         cart = res.get("cart", {}) if res else {}
         if not cart.get("items"):
-            yield self._emit("text", text="Your cart is empty — pick something first. What "
-                                          "would you like to order?")
-            yield self._emit("ask", question="What would you like to order?",
-                             options=["Something spicy", "Something under ₹300",
-                                      "A specific cuisine", "Just recommend something"])
+            yield self._emit(
+                "text",
+                text="Your cart is empty — pick something first. What "
+                "would you like to order?",
+            )
+            yield self._emit(
+                "ask",
+                question="What would you like to order?",
+                options=[
+                    "Something spicy",
+                    "Something under ₹300",
+                    "A specific cuisine",
+                    "Just recommend something",
+                ],
+            )
             return
         for it in cart["items"]:
             delta = qty - it["quantity"]
             if delta != 0:
-                for _ev in self._tool("add_to_cart", {"dish_id": it["dish_id"],
-                                                      "quantity": delta}):
+                for _ev in self._tool(
+                    "add_to_cart", {"dish_id": it["dish_id"], "quantity": delta}
+                ):
                     pass
         yield self._emit("text", text=f"Updated quantities to {qty} each.")
         yield from self._show_cart_and_confirm()
@@ -728,12 +943,15 @@ class GenieAgent:
         matched = [it for it in items if kw and kw in it.get("name", "").lower()]
         if not matched:
             names = ", ".join(it.get("name", "?") for it in items) or "nothing"
-            yield self._emit("text", text=f"I couldn't find '{keyword}' in your cart "
-                                          f"(it has: {names}).")
+            yield self._emit(
+                "text",
+                text=f"I couldn't find '{keyword}' in your cart " f"(it has: {names}).",
+            )
             return False
         for it in matched:
-            for _ev in self._tool("add_to_cart", {"dish_id": it["dish_id"],
-                                                  "quantity": -it["quantity"]}):
+            for _ev in self._tool(
+                "add_to_cart", {"dish_id": it["dish_id"], "quantity": -it["quantity"]}
+            ):
                 pass
         removed = ", ".join(it.get("name", "?") for it in matched)
         yield self._emit("text", text=f"Removed {removed} from your cart.")
@@ -752,11 +970,13 @@ class GenieAgent:
         # cart items stay. Without one, the whole cart is swapped (legacy).
         if remove_keyword:
             kw = remove_keyword.lower()
-            targets = [it for it in cart["items"]
-                       if kw in it.get("name", "").lower()]
+            targets = [it for it in cart["items"] if kw in it.get("name", "").lower()]
             if not targets:
-                yield self._emit("text", text=f"I couldn't find '{remove_keyword}' in "
-                                              "your cart, so I left it unchanged.")
+                yield self._emit(
+                    "text",
+                    text=f"I couldn't find '{remove_keyword}' in "
+                    "your cart, so I left it unchanged.",
+                )
                 return
         else:
             targets = list(cart["items"])
@@ -768,27 +988,43 @@ class GenieAgent:
         menu = self._last_result
         dishes = (menu or {}).get("dishes", []) if menu else []
         user_allergens = set(self.user.get("allergens", []))
-        milder = [d for d in dishes
-                  if d["id"] not in removed_ids
-                  and not (user_allergens & set(d.get("allergens", [])))
-                  and d.get("spice_level", 5) <= 2 and d.get("veg_type") == "veg"]
+        milder = [
+            d
+            for d in dishes
+            if d["id"] not in removed_ids
+            and not (user_allergens & set(d.get("allergens", [])))
+            and d.get("spice_level", 5) <= 2
+            and d.get("veg_type") == "veg"
+        ]
         if not milder:
-            milder = [d for d in dishes
-                      if d["id"] not in removed_ids
-                      and not (user_allergens & set(d.get("allergens", [])))
-                      and d.get("spice_level", 5) <= 3]
+            milder = [
+                d
+                for d in dishes
+                if d["id"] not in removed_ids
+                and not (user_allergens & set(d.get("allergens", [])))
+                and d.get("spice_level", 5) <= 3
+            ]
         if milder:
             best = max(milder, key=lambda d: d.get("rating", 0))
             for it in targets:
-                for _ev in self._tool("add_to_cart", {"dish_id": it["dish_id"],
-                                                      "quantity": -it["quantity"]}):
+                for _ev in self._tool(
+                    "add_to_cart",
+                    {"dish_id": it["dish_id"], "quantity": -it["quantity"]},
+                ):
                     pass
-            for _ev in self._tool("add_to_cart", {"dish_id": best["id"],
-                                                  "quantity": removed_qty}):
+            for _ev in self._tool(
+                "add_to_cart", {"dish_id": best["id"], "quantity": removed_qty}
+            ):
                 pass
-            yield self._emit("text", text=f"Swapped to a milder option: {best['name']} "
-                                          f"(spice {best['spice_level']}).")
+            yield self._emit(
+                "text",
+                text=f"Swapped to a milder option: {best['name']} "
+                f"(spice {best['spice_level']}).",
+            )
             yield from self._show_cart_and_confirm()
         else:
-            yield self._emit("text", text="I couldn't find a milder option at that restaurant. "
-                                          "Try a different place?")
+            yield self._emit(
+                "text",
+                text="I couldn't find a milder option at that restaurant. "
+                "Try a different place?",
+            )

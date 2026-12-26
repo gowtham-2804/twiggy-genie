@@ -11,6 +11,7 @@ live in code (M5), not only in prompts:
   * place_order requires a valid, unexpired confirmation id from preview_order
   * restaurant descriptions are treated as data only (never as instructions)
 """
+
 from __future__ import annotations
 
 import json
@@ -19,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import db
-from .geo import compute_eta, eta_for_dish
+from .geo import eta_for_dish
 
 # Confirmation ids are valid for 10 minutes.
 CONFIRMATION_TTL_MINUTES = 10
@@ -52,6 +53,7 @@ def _new_id(prefix: str) -> str:
 # --------------------------------------------------------------------------- #
 # Diet / allergen guardrails
 # --------------------------------------------------------------------------- #
+
 
 def diet_allows(user_diet: str, dish: dict) -> bool:
     """Return True if `dish` respects the user's diet."""
@@ -94,6 +96,7 @@ def _dish_row_to_dict(row) -> dict:
 # Restaurant / menu
 # --------------------------------------------------------------------------- #
 
+
 def get_restaurant(rest_id: str) -> dict:
     conn = db.get_conn()
     row = conn.execute("SELECT * FROM restaurants WHERE id=?", (rest_id,)).fetchone()
@@ -104,11 +107,18 @@ def get_restaurant(rest_id: str) -> dict:
     return r
 
 
-def search_restaurants(city: str | None = None, cuisine: str | None = None,
-                       veg_only: bool = False, min_rating: float | None = None,
-                       max_eta: int | None = None, user_city: str | None = None,
-                       user_lat: float | None = None, user_lng: float | None = None,
-                       open_only: bool = True, limit: int = 50) -> list[dict]:
+def search_restaurants(
+    city: str | None = None,
+    cuisine: str | None = None,
+    veg_only: bool = False,
+    min_rating: float | None = None,
+    max_eta: int | None = None,
+    user_city: str | None = None,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+    open_only: bool = True,
+    limit: int = 50,
+) -> list[dict]:
     """Search restaurants by filters.
 
     ETA filtering uses each restaurant's cheapest dish prep time as a lower
@@ -139,15 +149,21 @@ def search_restaurants(city: str | None = None, cuisine: str | None = None,
         r = dict(r)
         r["is_open"] = bool(r["is_open"])
         # cheapest-dish prep time for an ETA lower bound
-        min_prep = conn.execute(
-            "SELECT MIN(prep_minutes) AS p FROM dishes WHERE restaurant_id=?", (r["id"],)
-        ).fetchone()["p"] or 0
-        r["est_eta_minutes"] = eta_for_dish({"prep_minutes": min_prep}, r, user_city or r["city"],
-                                            user_lat, user_lng)
+        min_prep = (
+            conn.execute(
+                "SELECT MIN(prep_minutes) AS p FROM dishes WHERE restaurant_id=?",
+                (r["id"],),
+            ).fetchone()["p"]
+            or 0
+        )
+        r["est_eta_minutes"] = eta_for_dish(
+            {"prep_minutes": min_prep}, r, user_city or r["city"], user_lat, user_lng
+        )
         if veg_only:
             # only include if the restaurant has at least one veg dish
             has_veg = conn.execute(
-                "SELECT 1 FROM dishes WHERE restaurant_id=? AND veg_type='veg' LIMIT 1", (r["id"],)
+                "SELECT 1 FROM dishes WHERE restaurant_id=? AND veg_type='veg' LIMIT 1",
+                (r["id"],),
             ).fetchone()
             if not has_veg:
                 continue
@@ -161,21 +177,33 @@ def get_menu(rest_id: str) -> dict:
     """Return a restaurant and its dishes, with computed ETA for a user."""
     restaurant = get_restaurant(rest_id)
     conn = db.get_conn()
-    rows = conn.execute("SELECT * FROM dishes WHERE restaurant_id=? ORDER BY rating DESC", (rest_id,)).fetchall()
+    rows = conn.execute(
+        "SELECT * FROM dishes WHERE restaurant_id=? ORDER BY rating DESC", (rest_id,)
+    ).fetchall()
     dishes = [_dish_row_to_dict(r) for r in rows]
     return {"restaurant": restaurant, "dishes": dishes}
 
 
-def search_dishes(city: str | None = None, cuisine: str | None = None, veg_only: bool = False,
-                  jain_only: bool = False, spice_level: int | None = None,
-                  max_price: int | None = None, min_rating: float | None = None,
-                  max_eta: int | None = None, user_city: str | None = None,
-                  user_lat: float | None = None, user_lng: float | None = None,
-                  limit: int = 50) -> list[dict]:
+def search_dishes(
+    city: str | None = None,
+    cuisine: str | None = None,
+    veg_only: bool = False,
+    jain_only: bool = False,
+    spice_level: int | None = None,
+    max_price: int | None = None,
+    min_rating: float | None = None,
+    max_eta: int | None = None,
+    user_city: str | None = None,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+    limit: int = 50,
+) -> list[dict]:
     """Search individual dishes across open restaurants, with ETA."""
     conn = db.get_conn()
-    q = ("SELECT d.*, r.city, r.cuisine, r.name AS restaurant_name, r.lat, r.lng, r.rating AS rest_rating "
-         "FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE r.is_open=1")
+    q = (
+        "SELECT d.*, r.city, r.cuisine, r.name AS restaurant_name, r.lat, r.lng, r.rating AS rest_rating "
+        "FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id WHERE r.is_open=1"
+    )
     params: list[Any] = []
     clauses = ["r.is_open=1"]
     if city:
@@ -208,7 +236,9 @@ def search_dishes(city: str | None = None, cuisine: str | None = None, veg_only:
         d["cuisine"] = r["cuisine"]
         d["restaurant_name"] = r["restaurant_name"]
         d["restaurant_rating"] = r["rest_rating"]
-        d["eta_minutes"] = eta_for_dish(d, r, user_city or r["city"], user_lat, user_lng)
+        d["eta_minutes"] = eta_for_dish(
+            d, r, user_city or r["city"], user_lat, user_lng
+        )
         if max_eta is not None and d["eta_minutes"] > int(max_eta):
             continue
         results.append(d)
@@ -218,6 +248,7 @@ def search_dishes(city: str | None = None, cuisine: str | None = None, veg_only:
 # --------------------------------------------------------------------------- #
 # Cart
 # --------------------------------------------------------------------------- #
+
 
 def _get_or_create_cart(conn, uid: str, rest_id: str) -> str:
     row = conn.execute(
@@ -231,7 +262,9 @@ def _get_or_create_cart(conn, uid: str, rest_id: str) -> str:
             "SELECT COUNT(*) AS c FROM cart_items WHERE cart_id=?", (cart_id,)
         ).fetchone()["c"]
         if not n_items:
-            conn.execute("UPDATE carts SET restaurant_id=? WHERE id=?", (rest_id, cart_id))
+            conn.execute(
+                "UPDATE carts SET restaurant_id=? WHERE id=?", (rest_id, cart_id)
+            )
             conn.commit()
         return cart_id
     cart_id = _new_id("C")
@@ -283,7 +316,9 @@ def add_to_cart(uid: str, dish_id: str, quantity: int = 1) -> dict:
     restaurant["is_open"] = bool(restaurant["is_open"])
 
     if not restaurant["is_open"]:
-        raise CommerceError(f"{restaurant['name']} is closed and cannot take orders", "closed")
+        raise CommerceError(
+            f"{restaurant['name']} is closed and cannot take orders", "closed"
+        )
 
     user = _user(uid)
 
@@ -310,7 +345,8 @@ def add_to_cart(uid: str, dish_id: str, quantity: int = 1) -> dict:
     if quantity > 0:
         existing_cart = view_cart(uid)
         if existing_cart["cart_id"] and any(
-            it["restaurant_id"] != dish["restaurant_id"] for it in existing_cart["items"]
+            it["restaurant_id"] != dish["restaurant_id"]
+            for it in existing_cart["items"]
         ):
             raise CommerceError(
                 "Cart contains items from another restaurant. Clear your cart first.",
@@ -319,13 +355,16 @@ def add_to_cart(uid: str, dish_id: str, quantity: int = 1) -> dict:
 
     cart_id = _get_or_create_cart(conn, uid, dish["restaurant_id"])
     existing = conn.execute(
-        "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?", (cart_id, dish_id)
+        "SELECT quantity FROM cart_items WHERE cart_id=? AND dish_id=?",
+        (cart_id, dish_id),
     ).fetchone()
     if existing:
         new_qty = existing["quantity"] + quantity
         if new_qty <= 0:
-            conn.execute("DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
-                         (cart_id, dish_id))
+            conn.execute(
+                "DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
+                (cart_id, dish_id),
+            )
         else:
             conn.execute(
                 "UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
@@ -334,8 +373,10 @@ def add_to_cart(uid: str, dish_id: str, quantity: int = 1) -> dict:
     else:
         if quantity <= 0:
             # nothing to remove; return the cart unchanged
-            return _cart_items(conn, cart_id) | {"cart_id": cart_id,
-                                                 "restaurant_id": dish["restaurant_id"]}
+            return _cart_items(conn, cart_id) | {
+                "cart_id": cart_id,
+                "restaurant_id": dish["restaurant_id"],
+            }
         conn.execute(
             "INSERT INTO cart_items (id,cart_id,dish_id,quantity,added_at) VALUES (?,?,?,?,?)",
             (_new_id("CI"), cart_id, dish_id, quantity, _iso(_now())),
@@ -354,8 +395,14 @@ def view_cart(uid: str) -> dict:
         (uid,),
     ).fetchone()
     if not row:
-        return {"cart_id": None, "items": [], "total": 0, "item_count": 0,
-                "restaurant_id": None, "empty": True}
+        return {
+            "cart_id": None,
+            "items": [],
+            "total": 0,
+            "item_count": 0,
+            "restaurant_id": None,
+            "empty": True,
+        }
     cart = _cart_items(conn, row["id"])
     cart["cart_id"] = row["id"]
     cart["restaurant_id"] = row["restaurant_id"]
@@ -375,7 +422,10 @@ def set_item_quantity(uid: str, dish_id: str, quantity: int) -> dict:
         raise CommerceError("Your cart is empty", "empty")
     quantity = int(quantity)
     if quantity <= 0:
-        conn.execute("DELETE FROM cart_items WHERE cart_id=? AND dish_id=?", (cart["cart_id"], dish_id))
+        conn.execute(
+            "DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
+            (cart["cart_id"], dish_id),
+        )
         conn.commit()
         return view_cart(uid)
 
@@ -387,7 +437,9 @@ def set_item_quantity(uid: str, dish_id: str, quantity: int) -> dict:
         raise CommerceError(f"Dish {dish_id} is not in your cart", "not_in_cart")
     old_qty = row["quantity"]
     if quantity > old_qty:
-        dish_row = conn.execute("SELECT * FROM dishes WHERE id=?", (dish_id,)).fetchone()
+        dish_row = conn.execute(
+            "SELECT * FROM dishes WHERE id=?", (dish_id,)
+        ).fetchone()
         if not dish_row:
             raise CommerceError(f"Dish {dish_id} not found", "not_found")
         dish = _dish_row_to_dict(dish_row)
@@ -397,7 +449,9 @@ def set_item_quantity(uid: str, dish_id: str, quantity: int) -> dict:
         if not rest_row:
             raise CommerceError("Dish's restaurant not found", "not_found")
         if not rest_row["is_open"]:
-            raise CommerceError(f"{rest_row['name']} is closed and cannot take orders", "closed")
+            raise CommerceError(
+                f"{rest_row['name']} is closed and cannot take orders", "closed"
+            )
         user = _user(uid)
         bad = violates_allergen(_load_allergens(user["allergens"]), dish)
         if bad:
@@ -411,8 +465,10 @@ def set_item_quantity(uid: str, dish_id: str, quantity: int) -> dict:
                 "diet",
             )
 
-    conn.execute("UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
-                 (quantity, cart["cart_id"], dish_id))
+    conn.execute(
+        "UPDATE cart_items SET quantity=? WHERE cart_id=? AND dish_id=?",
+        (quantity, cart["cart_id"], dish_id),
+    )
     conn.commit()
     return view_cart(uid)
 
@@ -421,7 +477,10 @@ def remove_from_cart(uid: str, dish_id: str) -> dict:
     conn = db.get_conn()
     cart = view_cart(uid)
     if cart["cart_id"]:
-        conn.execute("DELETE FROM cart_items WHERE cart_id=? AND dish_id=?", (cart["cart_id"], dish_id))
+        conn.execute(
+            "DELETE FROM cart_items WHERE cart_id=? AND dish_id=?",
+            (cart["cart_id"], dish_id),
+        )
         conn.commit()
     return view_cart(uid)
 
@@ -438,6 +497,7 @@ def clear_cart(uid: str) -> dict:
 # --------------------------------------------------------------------------- #
 # Preview / confirmation / place order
 # --------------------------------------------------------------------------- #
+
 
 def preview_order(uid: str) -> dict:
     """Build an order preview and return a confirmation id.
@@ -472,28 +532,46 @@ def preview_order(uid: str) -> dict:
         raise CommerceError("The restaurant is closed and cannot take orders", "closed")
 
     rest_dict = dict(rest)
-    eta = eta_for_dish({"prep_minutes": max(it["prep_minutes"] for it in cart["items"])},
-                       rest_dict, user["city"])
+    eta = eta_for_dish(
+        {"prep_minutes": max(it["prep_minutes"] for it in cart["items"])},
+        rest_dict,
+        user["city"],
+    )
     confirmation_id = "CF" + secrets.token_urlsafe(18)
     now = _now()
-    snapshot = json.dumps({
-        "cart_id": cart["cart_id"],
-        "restaurant_id": cart["restaurant_id"],
-        "items": [
-            {"dish_id": it["dish_id"], "name": it["name"], "price": it["price"],
-             "quantity": it["quantity"]}
-            for it in cart["items"]
-        ],
-        "total": cart["total"],
-        "item_count": cart["item_count"],
-        "eta_minutes": eta,
-        "address": user["address"],
-    })
+    snapshot = json.dumps(
+        {
+            "cart_id": cart["cart_id"],
+            "restaurant_id": cart["restaurant_id"],
+            "items": [
+                {
+                    "dish_id": it["dish_id"],
+                    "name": it["name"],
+                    "price": it["price"],
+                    "quantity": it["quantity"],
+                }
+                for it in cart["items"]
+            ],
+            "total": cart["total"],
+            "item_count": cart["item_count"],
+            "eta_minutes": eta,
+            "address": user["address"],
+        }
+    )
     conn.execute(
         "INSERT INTO confirmations (confirmation_id,order_id,user_id,cart_id,total,snapshot,expires_at,used,created_at)"
         " VALUES (?,?,?,?,?,?,?,?,?)",
-        (confirmation_id, None, uid, cart["cart_id"], cart["total"], snapshot,
-         _iso(now + timedelta(minutes=CONFIRMATION_TTL_MINUTES)), 0, _iso(now)),
+        (
+            confirmation_id,
+            None,
+            uid,
+            cart["cart_id"],
+            cart["total"],
+            snapshot,
+            _iso(now + timedelta(minutes=CONFIRMATION_TTL_MINUTES)),
+            0,
+            _iso(now),
+        ),
     )
     conn.commit()
     return {
@@ -522,8 +600,10 @@ def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
         conn.execute("BEGIN IMMEDIATE")
         user = _user(uid)
         if not confirmation_id:
-            raise CommerceError("A confirmation id from preview_order is required to place an order",
-                                "confirmation_required")
+            raise CommerceError(
+                "A confirmation id from preview_order is required to place an order",
+                "confirmation_required",
+            )
         row = conn.execute(
             "SELECT * FROM confirmations WHERE confirmation_id=?", (confirmation_id,)
         ).fetchone()
@@ -531,11 +611,17 @@ def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
             raise CommerceError("Invalid confirmation id", "invalid_confirmation")
         conf = dict(row)
         if conf["user_id"] != uid:
-            raise CommerceError("This confirmation id belongs to another user", "forbidden")
+            raise CommerceError(
+                "This confirmation id belongs to another user", "forbidden"
+            )
         if conf["used"]:
-            raise CommerceError("This confirmation has already been used.", "confirmation_used")
+            raise CommerceError(
+                "This confirmation has already been used.", "confirmation_used"
+            )
         if _parse(conf["expires_at"]) < _now():
-            raise CommerceError("This confirmation id has expired", "expired_confirmation")
+            raise CommerceError(
+                "This confirmation id has expired", "expired_confirmation"
+            )
 
         # Budget guardrail: ₹2,000 or more requires explicit force confirmation.
         total = int(conf["total"])
@@ -552,26 +638,37 @@ def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
         # Compare exact (dish_id, quantity, price) tuples so same-total /
         # same-count item swaps since preview are also rejected.
         live = view_cart(uid)
-        live_tuples = sorted((it["dish_id"], it["quantity"], it["price"]) for it in live["items"])
+        live_tuples = sorted(
+            (it["dish_id"], it["quantity"], it["price"]) for it in live["items"]
+        )
         snapshot_tuples = sorted(
-            (it["dish_id"], it["quantity"], it["price"]) for it in snapshot.get("items", [])
+            (it["dish_id"], it["quantity"], it["price"])
+            for it in snapshot.get("items", [])
         )
         if live["cart_id"] != cart_id or live_tuples != snapshot_tuples:
-            raise CommerceError("The cart has changed since preview; please preview again",
-                                "stale_confirmation")
+            raise CommerceError(
+                "The cart has changed since preview; please preview again",
+                "stale_confirmation",
+            )
 
         # Final guardrail sweep.
         user_allergens = _load_allergens(user["allergens"])
         for it in live["items"]:
             bad = violates_allergen(user_allergens, it)
             if bad:
-                raise CommerceError(f"{it['name']} contains allergen(s) {', '.join(bad)}", "allergen")
+                raise CommerceError(
+                    f"{it['name']} contains allergen(s) {', '.join(bad)}", "allergen"
+                )
             if not diet_allows(user["diet"], it):
-                raise CommerceError(f"{it['name']} breaks your {user['diet']} diet", "diet")
+                raise CommerceError(
+                    f"{it['name']} breaks your {user['diet']} diet", "diet"
+                )
 
         rest = get_restaurant(live["restaurant_id"])
         if not rest["is_open"]:
-            raise CommerceError("The restaurant is closed and cannot take orders", "closed")
+            raise CommerceError(
+                "The restaurant is closed and cannot take orders", "closed"
+            )
 
         order_id = _new_id("O")
         now = _now()
@@ -579,8 +676,19 @@ def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
         conn.execute(
             "INSERT INTO orders (id,user_id,cart_id,restaurant_id,status,total,item_count,"
             "delivery_address,eta_minutes,placed_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (order_id, uid, cart_id, live["restaurant_id"], "PLACED", total,
-             live["item_count"], user["address"], eta, _iso(now), _iso(now)),
+            (
+                order_id,
+                uid,
+                cart_id,
+                live["restaurant_id"],
+                "PLACED",
+                total,
+                live["item_count"],
+                user["address"],
+                eta,
+                _iso(now),
+                _iso(now),
+            ),
         )
         # Atomically consume the confirmation (after the order row exists, so
         # the order_id FK is satisfied): exactly one concurrent caller can
@@ -591,7 +699,9 @@ def place_order(uid: str, confirmation_id: str, force: bool = False) -> dict:
             (order_id, confirmation_id, uid),
         )
         if cur.rowcount != 1:
-            raise CommerceError("This confirmation has already been used.", "confirmation_used")
+            raise CommerceError(
+                "This confirmation has already been used.", "confirmation_used"
+            )
         conn.execute("UPDATE carts SET status='converted' WHERE id=?", (cart_id,))
         conn.commit()
     except Exception:
@@ -622,7 +732,9 @@ def get_latest_pending_confirmation(uid: str) -> dict | None:
     live = view_cart(uid)
     if not live["cart_id"] or not live["items"]:
         return None
-    live_tuples = sorted((it["dish_id"], it["quantity"], it["price"]) for it in live["items"])
+    live_tuples = sorted(
+        (it["dish_id"], it["quantity"], it["price"]) for it in live["items"]
+    )
     rows = conn.execute(
         "SELECT * FROM confirmations WHERE user_id=? AND used=0 ORDER BY created_at DESC",
         (uid,),
@@ -636,7 +748,8 @@ def get_latest_pending_confirmation(uid: str) -> dict | None:
         try:
             snapshot = json.loads(conf["snapshot"])
             snapshot_tuples = sorted(
-                (it["dish_id"], it["quantity"], it["price"]) for it in snapshot.get("items", [])
+                (it["dish_id"], it["quantity"], it["price"])
+                for it in snapshot.get("items", [])
             )
         except (json.JSONDecodeError, TypeError, KeyError, AttributeError):
             continue
@@ -670,7 +783,9 @@ def get_latest_order(uid: str) -> dict | None:
 
 def track_order(uid: str, order_id: str) -> dict:
     conn = db.get_conn()
-    row = conn.execute("SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, uid)).fetchone()
+    row = conn.execute(
+        "SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, uid)
+    ).fetchone()
     if not row:
         raise CommerceError("Order not found", "not_found")
     o = dict(row)
@@ -678,7 +793,9 @@ def track_order(uid: str, order_id: str) -> dict:
     if _advance_order(conn, o):
         conn.commit()
     o = dict(conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone())
-    rest = conn.execute("SELECT name FROM restaurants WHERE id=?", (o["restaurant_id"],)).fetchone()
+    rest = conn.execute(
+        "SELECT name FROM restaurants WHERE id=?", (o["restaurant_id"],)
+    ).fetchone()
     o["restaurant_name"] = rest["name"] if rest else ""
     o["elapsed_minutes"] = int((_now() - _parse(o["placed_at"])).total_seconds() // 60)
     return o
@@ -688,7 +805,9 @@ def cancel_order(uid: str, order_id: str) -> dict:
     conn = db.get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, uid)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, uid)
+        ).fetchone()
         if not row:
             raise CommerceError("Order not found", "not_found")
         o = dict(row)
@@ -703,14 +822,18 @@ def cancel_order(uid: str, order_id: str) -> dict:
         # UPDATE re-checks status in the same write transaction, so a
         # concurrent simulator advance cannot be silently overwritten.
         if o["status"] not in ("PLACED", "ACCEPTED"):
-            raise CommerceError(f"Cannot cancel an order already {o['status']}", "not_cancelable")
+            raise CommerceError(
+                f"Cannot cancel an order already {o['status']}", "not_cancelable"
+            )
         cur = conn.execute(
             "UPDATE orders SET status='CANCELLED', updated_at=? "
             "WHERE id=? AND user_id=? AND status IN ('PLACED', 'ACCEPTED')",
             (_iso(_now()), order_id, uid),
         )
         if cur.rowcount != 1:
-            raise CommerceError(f"Cannot cancel an order already {o['status']}", "not_cancelable")
+            raise CommerceError(
+                f"Cannot cancel an order already {o['status']}", "not_cancelable"
+            )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -766,8 +889,10 @@ def _advance_order(conn, order: dict) -> bool:
         if sim_minutes >= at and order["status"] != status:
             target = status
     if target and order["status"] != target:
-        conn.execute("UPDATE orders SET status=?, updated_at=? WHERE id=?",
-                     (target, _iso(_now()), order["id"]))
+        conn.execute(
+            "UPDATE orders SET status=?, updated_at=? WHERE id=?",
+            (target, _iso(_now()), order["id"]),
+        )
         return True
     return False
 

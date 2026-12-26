@@ -6,6 +6,7 @@ Run:
 or (no pytest):
     cd backend && python tests/test_commerce.py
 """
+
 from __future__ import annotations
 
 import os
@@ -32,8 +33,10 @@ def _user(diet="veg", allergens=None, city="Bengaluru", budget=500):
 # ETA
 # --------------------------------------------------------------------------- #
 
+
 def test_eta_is_prep_plus_travel():
     from app.geo import compute_eta
+
     b = compute_eta(10, 13.04221, 77.61355, "Bengaluru")
     assert b.prep_minutes == 10
     assert b.eta_minutes >= 10
@@ -42,6 +45,7 @@ def test_eta_is_prep_plus_travel():
 
 def test_eta_zero_distance():
     from app.geo import compute_eta
+
     b = compute_eta(15, 12.9716, 77.5946, "Bengaluru")
     # restaurant at city centre -> distance ~0, eta ~ prep
     assert b.eta_minutes == 15
@@ -50,6 +54,7 @@ def test_eta_zero_distance():
 # --------------------------------------------------------------------------- #
 # Allergen guardrail
 # --------------------------------------------------------------------------- #
+
 
 def test_allergen_blocks_add():
     u, _ = _user("veg", ["peanut"])
@@ -67,7 +72,9 @@ def test_allergen_blocks_add():
 def test_allergen_clean_dish_ok():
     u, _ = _user("veg", ["peanut"])
     dishes = commerce.search_dishes(city="Bengaluru", veg_only=True, limit=50)
-    safe = next(d for d in dishes if "peanut" not in d["allergens"] and d["veg_type"] == "veg")
+    safe = next(
+        d for d in dishes if "peanut" not in d["allergens"] and d["veg_type"] == "veg"
+    )
     cart = commerce.add_to_cart(u["id"], safe["id"])
     assert cart["total"] == safe["price"]
 
@@ -76,10 +83,13 @@ def test_allergen_clean_dish_ok():
 # Diet guardrail
 # --------------------------------------------------------------------------- #
 
+
 def test_jain_diet_blocks_non_jain():
     u, _ = _user("jain", [], "Delhi")
     menu = commerce.get_menu("R001")
-    nonjain = next(d for d in menu["dishes"] if d["veg_type"] == "veg" and not d["jain_friendly"])
+    nonjain = next(
+        d for d in menu["dishes"] if d["veg_type"] == "veg" and not d["jain_friendly"]
+    )
     try:
         commerce.add_to_cart(u["id"], nonjain["id"])
         assert False
@@ -102,8 +112,13 @@ def test_veg_diet_blocks_nonveg():
 # Closed restaurant
 # --------------------------------------------------------------------------- #
 
+
 def test_closed_restaurant_blocked():
-    closed = [r for r in commerce.search_restaurants(open_only=False, limit=200) if not r["is_open"]]
+    closed = [
+        r
+        for r in commerce.search_restaurants(open_only=False, limit=200)
+        if not r["is_open"]
+    ]
     assert closed, "dataset should have closed restaurants"
     r = closed[0]
     u, _ = _user("veg", [], r["city"])
@@ -120,9 +135,14 @@ def test_closed_restaurant_blocked():
 # Confirmation contract
 # --------------------------------------------------------------------------- #
 
+
 def _add_one(u):
     dishes = commerce.search_dishes(city=u["city"], veg_only=True, limit=20)
-    safe = next(d for d in dishes if "peanut" not in d.get("allergens", []) and d["veg_type"] == "veg")
+    safe = next(
+        d
+        for d in dishes
+        if "peanut" not in d.get("allergens", []) and d["veg_type"] == "veg"
+    )
     commerce.add_to_cart(u["id"], safe["id"])
 
 
@@ -161,8 +181,11 @@ def test_confirmation_expired():
     # force-expire it
     conn = db.get_conn()
     from datetime import datetime, timezone, timedelta
-    conn.execute("UPDATE confirmations SET expires_at=? WHERE confirmation_id=?",
-                 ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), cid))
+
+    conn.execute(
+        "UPDATE confirmations SET expires_at=? WHERE confirmation_id=?",
+        ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), cid),
+    )
     conn.commit()
     try:
         commerce.place_order(u["id"], cid)
@@ -187,6 +210,7 @@ def test_confirmation_user_isolation():
 # --------------------------------------------------------------------------- #
 # Budget re-confirmation
 # --------------------------------------------------------------------------- #
+
 
 def test_large_order_needs_force():
     u, _ = _user("veg", [], "Bengaluru", budget=100000)
@@ -214,6 +238,7 @@ def test_large_order_needs_force():
 # Order lifecycle / cancellation
 # --------------------------------------------------------------------------- #
 
+
 def test_cancel_placed_order():
     u, _ = _user("veg", [], "Bengaluru")
     _add_one(u)
@@ -225,7 +250,9 @@ def test_cancel_placed_order():
 
 def test_search_filters():
     u, _ = _user("veg", [], "Bengaluru")
-    results = commerce.search_restaurants(city="Bengaluru", cuisine="South Indian", limit=10)
+    results = commerce.search_restaurants(
+        city="Bengaluru", cuisine="South Indian", limit=10
+    )
     assert all(r["city"] == "Bengaluru" for r in results)
     assert all(r["cuisine"] == "South Indian" for r in results)
     assert all(r["is_open"] for r in results)
@@ -236,20 +263,34 @@ def test_search_filters():
 # set_item_quantity guardrails, snapshot tuple check
 # --------------------------------------------------------------------------- #
 
+
 def test_public_user_allergens_is_list():
     import secrets as _secrets
+
     user = auth.register_user(
-        email=f"public_{_secrets.token_hex(4)}@twiggy.test", name="Public User",
-        password="password", diet="veg", allergens=["peanut", "egg"], city="Bengaluru")
+        email=f"public_{_secrets.token_hex(4)}@twiggy.test",
+        name="Public User",
+        password="password",
+        diet="veg",
+        allergens=["peanut", "egg"],
+        city="Bengaluru",
+    )
     assert isinstance(user["allergens"], list)
     assert user["allergens"] == ["peanut", "egg"]
     by_token = auth.get_user_by_token(auth.issue_token(user["id"]))
     assert by_token["allergens"] == ["peanut", "egg"]
     # Safe fallbacks in _public_user itself.
-    assert auth._public_user({"password_hash": "x", "allergens": "not json"})["allergens"] == []
-    assert auth._public_user({"password_hash": "x", "allergens": None})["allergens"] == []
+    assert (
+        auth._public_user({"password_hash": "x", "allergens": "not json"})["allergens"]
+        == []
+    )
+    assert (
+        auth._public_user({"password_hash": "x", "allergens": None})["allergens"] == []
+    )
     assert auth._public_user({"password_hash": "x"})["allergens"] == []
-    assert "password_hash" not in auth._public_user({"password_hash": "x", "allergens": "[]"})
+    assert "password_hash" not in auth._public_user(
+        {"password_hash": "x", "allergens": "[]"}
+    )
 
 
 def test_get_latest_pending_confirmation_lifecycle():
@@ -281,8 +322,12 @@ def test_add_to_cart_mixed_restaurant_blocked():
     u, _ = _user("veg", [], "Bengaluru")
     rests = commerce.search_restaurants(city="Bengaluru", limit=10)
     assert len(rests) >= 2
-    first = next(d for d in commerce.get_menu(rests[0]["id"])["dishes"] if d["veg_type"] == "veg")
-    second = next(d for d in commerce.get_menu(rests[1]["id"])["dishes"] if d["veg_type"] == "veg")
+    first = next(
+        d for d in commerce.get_menu(rests[0]["id"])["dishes"] if d["veg_type"] == "veg"
+    )
+    second = next(
+        d for d in commerce.get_menu(rests[1]["id"])["dishes"] if d["veg_type"] == "veg"
+    )
     commerce.add_to_cart(u["id"], first["id"])
     try:
         commerce.add_to_cart(u["id"], second["id"])
@@ -316,8 +361,11 @@ def test_set_item_quantity_guardrails_on_increase():
 
     # Diet: add a non-jain veg dish, then the profile becomes jain.
     u2, _ = _user("veg", [], "Bengaluru")
-    nonjain = next(d for d in commerce.get_menu("R001")["dishes"]
-                   if d["veg_type"] == "veg" and not d["jain_friendly"])
+    nonjain = next(
+        d
+        for d in commerce.get_menu("R001")["dishes"]
+        if d["veg_type"] == "veg" and not d["jain_friendly"]
+    )
     commerce.add_to_cart(u2["id"], nonjain["id"], 1)
     conn.execute("UPDATE users SET diet='jain' WHERE id=?", (u2["id"],))
     conn.commit()
@@ -329,8 +377,11 @@ def test_set_item_quantity_guardrails_on_increase():
 
     # Closed restaurant: increase blocked, removal allowed; always restore.
     u3, _ = _user("veg", [], "Bengaluru")
-    safe = next(d for d in commerce.search_dishes(city="Bengaluru", veg_only=True, limit=50)
-               if "peanut" not in d["allergens"])
+    safe = next(
+        d
+        for d in commerce.search_dishes(city="Bengaluru", veg_only=True, limit=50)
+        if "peanut" not in d["allergens"]
+    )
     commerce.add_to_cart(u3["id"], safe["id"], 1)
     rest_id = safe["restaurant_id"]
     conn.execute("UPDATE restaurants SET is_open=0 WHERE id=?", (rest_id,))
@@ -353,9 +404,13 @@ def test_place_order_rejects_same_total_swap():
     _add_one(u)
     first = commerce.view_cart(u["id"])["items"][0]
     prev = commerce.preview_order(u["id"])
-    candidates = [d for d in commerce.search_dishes(city="Bengaluru", veg_only=True, limit=500)
-                  if d["price"] == first["price"] and d["id"] != first["dish_id"]
-                  and "peanut" not in d["allergens"]]
+    candidates = [
+        d
+        for d in commerce.search_dishes(city="Bengaluru", veg_only=True, limit=500)
+        if d["price"] == first["price"]
+        and d["id"] != first["dish_id"]
+        and "peanut" not in d["allergens"]
+    ]
     assert candidates, "dataset should have a same-price safe alternative"
     commerce.remove_from_cart(u["id"], first["dish_id"])
     commerce.add_to_cart(u["id"], candidates[0]["id"], 1)
@@ -373,6 +428,7 @@ def test_place_order_rejects_same_total_swap():
 # P0 fixes: exact-2000 boundary, double-place, track/cancel statuses,
 # hashed tokens, agent intent fallthroughs (fake MCP client)
 # --------------------------------------------------------------------------- #
+
 
 def test_place_order_exact_2000_boundary():
     u, _ = _user("veg", [], "Bengaluru")
@@ -404,7 +460,9 @@ def test_place_order_double_place_single_order():
     except commerce.CommerceError as e:
         assert e.code == "confirmation_used"
     conn = db.get_conn()
-    n = conn.execute("SELECT COUNT(*) AS c FROM orders WHERE user_id=?", (u["id"],)).fetchone()["c"]
+    n = conn.execute(
+        "SELECT COUNT(*) AS c FROM orders WHERE user_id=?", (u["id"],)
+    ).fetchone()["c"]
     assert n == 1
     assert commerce.get_latest_order(u["id"])["id"] == order["id"]
 
@@ -436,17 +494,24 @@ def test_track_and_cancel_status_handling():
         assert False, "PREPARING order should not be cancellable"
     except commerce.CommerceError as e:
         assert e.code == "not_cancelable"
-    row = conn.execute("SELECT status FROM orders WHERE id=?", (order2["id"],)).fetchone()
+    row = conn.execute(
+        "SELECT status FROM orders WHERE id=?", (order2["id"],)
+    ).fetchone()
     assert row["status"] == "PREPARING"
 
     # Track advances (and persists) to DELIVERED once eta has elapsed.
     from datetime import datetime, timedelta, timezone
-    conn.execute("UPDATE orders SET status='PLACED', placed_at=? WHERE id=?",
-                 ((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), order2["id"]))
+
+    conn.execute(
+        "UPDATE orders SET status='PLACED', placed_at=? WHERE id=?",
+        ((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), order2["id"]),
+    )
     conn.commit()
     delivered = commerce.track_order(u2["id"], order2["id"])
     assert delivered["status"] == "DELIVERED"
-    row = conn.execute("SELECT status FROM orders WHERE id=?", (order2["id"],)).fetchone()
+    row = conn.execute(
+        "SELECT status FROM orders WHERE id=?", (order2["id"],)
+    ).fetchone()
     assert row["status"] == "DELIVERED"
     try:
         commerce.cancel_order(u2["id"], order2["id"])
@@ -457,10 +522,13 @@ def test_track_and_cancel_status_handling():
 
 def test_tokens_stored_hashed():
     import hashlib
+
     res = auth.create_eval_user("veg", ["peanut"], "Bengaluru", 500)
     raw_token = res["token"]
     conn = db.get_conn()
-    rows = conn.execute("SELECT token FROM tokens WHERE user_id=?", (res["user"]["id"],)).fetchall()
+    rows = conn.execute(
+        "SELECT token FROM tokens WHERE user_id=?", (res["user"]["id"],)
+    ).fetchall()
     assert len(rows) == 1
     stored = rows[0]["token"]
     assert stored != raw_token
@@ -485,28 +553,82 @@ class _FakeMCPClient:
     def call_tool(self, name, args):
         self.calls.append((name, dict(args)))
         if name == "search_restaurants":
-            return {"ok": True, "count": 1, "restaurants": [
-                {"id": "R001", "name": "Testaurant", "city": "Bengaluru", "rating": 4.5}]}
+            return {
+                "ok": True,
+                "count": 1,
+                "restaurants": [
+                    {
+                        "id": "R001",
+                        "name": "Testaurant",
+                        "city": "Bengaluru",
+                        "rating": 4.5,
+                    }
+                ],
+            }
         if name == "get_menu":
-            return {"ok": True, "restaurant": {"id": "R001", "name": "Testaurant"}, "dishes": [
-                {"id": "D0001", "name": "Masala Dosa", "veg_type": "veg", "jain_friendly": True,
-                 "spice_level": 2, "allergens": [], "price": 200, "prep_minutes": 10,
-                 "rating": 4.5, "eta_minutes": 20, "restaurant_name": "Testaurant"}]}
+            return {
+                "ok": True,
+                "restaurant": {"id": "R001", "name": "Testaurant"},
+                "dishes": [
+                    {
+                        "id": "D0001",
+                        "name": "Masala Dosa",
+                        "veg_type": "veg",
+                        "jain_friendly": True,
+                        "spice_level": 2,
+                        "allergens": [],
+                        "price": 200,
+                        "prep_minutes": 10,
+                        "rating": 4.5,
+                        "eta_minutes": 20,
+                        "restaurant_name": "Testaurant",
+                    }
+                ],
+            }
         if name in ("add_to_cart", "view_cart"):
-            cart = {"cart_id": "C1", "restaurant_id": "R001",
-                    "items": [{"dish_id": "D0001", "name": "Masala Dosa", "quantity": 1,
-                               "price": 200, "line_total": 200}],
-                    "total": 200, "item_count": 1}
+            cart = {
+                "cart_id": "C1",
+                "restaurant_id": "R001",
+                "items": [
+                    {
+                        "dish_id": "D0001",
+                        "name": "Masala Dosa",
+                        "quantity": 1,
+                        "price": 200,
+                        "line_total": 200,
+                    }
+                ],
+                "total": 200,
+                "item_count": 1,
+            }
             return {"ok": True, "cart": cart}
         if name == "preview_order":
-            return {"ok": True, "confirmation_id": "CFtest", "total": 200, "eta_minutes": 20,
-                    "requires_confirmation": False, "items": []}
+            return {
+                "ok": True,
+                "confirmation_id": "CFtest",
+                "total": 200,
+                "eta_minutes": 20,
+                "requires_confirmation": False,
+                "items": [],
+            }
         if name == "track_order":
-            return {"ok": True, "order": {"id": args.get("order_id"), "status": "PLACED",
-                                           "eta_minutes": 20}}
+            return {
+                "ok": True,
+                "order": {
+                    "id": args.get("order_id"),
+                    "status": "PLACED",
+                    "eta_minutes": 20,
+                },
+            }
         if name == "cancel_order":
-            return {"ok": True, "order": {"id": args.get("order_id"), "status": "CANCELLED",
-                                           "already_cancelled": True}}
+            return {
+                "ok": True,
+                "order": {
+                    "id": args.get("order_id"),
+                    "status": "CANCELLED",
+                    "already_cancelled": True,
+                },
+            }
         return {"ok": True}
 
 
@@ -515,18 +637,23 @@ def _agent_module():
     # so stub it when unavailable to keep this suite runnable without deps.
     try:
         from app import agent
+
         return agent
     except ModuleNotFoundError as e:
         if e.name != "httpx":
             raise
         import sys
         import types
+
         stub = types.ModuleType("httpx")
+
         def _no_post(*args, **kwargs):
             raise RuntimeError("httpx not available in test env (fake client used)")
+
         stub.post = _no_post
         sys.modules["httpx"] = stub
         from app import agent
+
         return agent
 
 
@@ -597,12 +724,16 @@ def test_parse_intent_word_boundaries_and_order_id():
 # targeted cart-item removal, MCP-tool argument alignment
 # --------------------------------------------------------------------------- #
 
+
 def test_set_item_quantity_not_in_cart_raises():
     u, _ = _user("veg", [], "Bengaluru")
     _add_one(u)
     in_cart_id = commerce.view_cart(u["id"])["items"][0]["dish_id"]
-    other = next(d for d in commerce.search_dishes(city="Bengaluru", veg_only=True, limit=50)
-                 if d["id"] != in_cart_id)
+    other = next(
+        d
+        for d in commerce.search_dishes(city="Bengaluru", veg_only=True, limit=50)
+        if d["id"] != in_cart_id
+    )
     try:
         commerce.set_item_quantity(u["id"], other["id"], 2)
         assert False, "increasing a dish that is not in the cart should raise"
@@ -636,18 +767,45 @@ def test_parse_p1_diet_cuisine_and_quantities():
     assert parse_request("make it two").edit_quantity == 2
     # Named-item removal verbs feed remove_keyword.
     assert parse_request("remove the paneer").remove_keyword == "paneer"
-    assert parse_request("swap the paneer for something less spicy").remove_keyword == "paneer"
+    assert (
+        parse_request("swap the paneer for something less spicy").remove_keyword
+        == "paneer"
+    )
 
 
 def test_agent_filter_enforces_profile_diet():
     agent_mod = _agent_module()
     dishes = [
-        {"id": "V", "name": "Veg Curry", "veg_type": "veg", "jain_friendly": False,
-         "spice_level": 2, "allergens": [], "price": 100, "eta_minutes": 10},
-        {"id": "E", "name": "Egg Curry", "veg_type": "egg", "jain_friendly": False,
-         "spice_level": 2, "allergens": [], "price": 100, "eta_minutes": 10},
-        {"id": "M", "name": "Chicken Curry", "veg_type": "nonveg", "jain_friendly": False,
-         "spice_level": 2, "allergens": [], "price": 100, "eta_minutes": 10},
+        {
+            "id": "V",
+            "name": "Veg Curry",
+            "veg_type": "veg",
+            "jain_friendly": False,
+            "spice_level": 2,
+            "allergens": [],
+            "price": 100,
+            "eta_minutes": 10,
+        },
+        {
+            "id": "E",
+            "name": "Egg Curry",
+            "veg_type": "egg",
+            "jain_friendly": False,
+            "spice_level": 2,
+            "allergens": [],
+            "price": 100,
+            "eta_minutes": 10,
+        },
+        {
+            "id": "M",
+            "name": "Chicken Curry",
+            "veg_type": "nonveg",
+            "jain_friendly": False,
+            "spice_level": 2,
+            "allergens": [],
+            "price": 100,
+            "eta_minutes": 10,
+        },
     ]
 
     def filtered_ids(diet, text="curry"):
@@ -676,8 +834,14 @@ def test_agent_search_args_match_mcp_tool_signature():
     for args in search_args:
         # search_restaurants declares only these; anything else is rejected
         # by strict MCP servers (jain/spice/price are filtered post-fetch).
-        assert set(args) <= {"city", "cuisine", "veg_only", "min_rating",
-                             "max_eta", "limit"}, args
+        assert set(args) <= {
+            "city",
+            "cuisine",
+            "veg_only",
+            "min_rating",
+            "max_eta",
+            "limit",
+        }, args
         assert "jain_only" not in args and "spice_level" not in args
         assert "max_price" not in args
 
@@ -687,24 +851,57 @@ def test_agent_swap_less_spicy_only_removes_named_item():
         def call_tool(self, name, args):
             if name == "view_cart":
                 self.calls.append((name, dict(args)))
-                cart = {"cart_id": "C1", "restaurant_id": "R001", "items": [
-                    {"dish_id": "P001", "name": "Paneer Butter Masala", "quantity": 1,
-                     "price": 300, "line_total": 300},
-                    {"dish_id": "D0001", "name": "Masala Dosa", "quantity": 2,
-                     "price": 200, "line_total": 400},
-                ], "total": 700, "item_count": 3}
+                cart = {
+                    "cart_id": "C1",
+                    "restaurant_id": "R001",
+                    "items": [
+                        {
+                            "dish_id": "P001",
+                            "name": "Paneer Butter Masala",
+                            "quantity": 1,
+                            "price": 300,
+                            "line_total": 300,
+                        },
+                        {
+                            "dish_id": "D0001",
+                            "name": "Masala Dosa",
+                            "quantity": 2,
+                            "price": 200,
+                            "line_total": 400,
+                        },
+                    ],
+                    "total": 700,
+                    "item_count": 3,
+                }
                 return {"ok": True, "cart": cart}
             if name == "get_menu":
                 self.calls.append((name, dict(args)))
-                return {"ok": True, "restaurant": {"id": "R001", "name": "Testaurant"},
-                        "dishes": [
-                            {"id": "D0001", "name": "Masala Dosa", "veg_type": "veg",
-                             "jain_friendly": True, "spice_level": 5, "allergens": [],
-                             "price": 200, "rating": 4.5},
-                            {"id": "I0001", "name": "Mild Idli", "veg_type": "veg",
-                             "jain_friendly": True, "spice_level": 1, "allergens": [],
-                             "price": 120, "rating": 4.9},
-                        ]}
+                return {
+                    "ok": True,
+                    "restaurant": {"id": "R001", "name": "Testaurant"},
+                    "dishes": [
+                        {
+                            "id": "D0001",
+                            "name": "Masala Dosa",
+                            "veg_type": "veg",
+                            "jain_friendly": True,
+                            "spice_level": 5,
+                            "allergens": [],
+                            "price": 200,
+                            "rating": 4.5,
+                        },
+                        {
+                            "id": "I0001",
+                            "name": "Mild Idli",
+                            "veg_type": "veg",
+                            "jain_friendly": True,
+                            "spice_level": 1,
+                            "allergens": [],
+                            "price": 120,
+                            "rating": 4.9,
+                        },
+                    ],
+                }
             return super().call_tool(name, args)
 
     fake = _SwapFake()
@@ -752,8 +949,9 @@ def test_agent_refusal_alternative_button_flow():
     assert not any("nothing pending" in t for t in texts), texts
     called = [n for n, _ in fake.calls]
     assert "add_to_cart" in called and "place_order" not in called
-    assert any(str(a.get("dish_id")) == "D0001"
-               for n, a in fake.calls if n == "add_to_cart")
+    assert any(
+        str(a.get("dish_id")) == "D0001" for n, a in fake.calls if n == "add_to_cart"
+    )
 
     # The "No" button asks what they'd like instead and adds nothing.
     fake2 = _FakeMCPClient()
@@ -768,7 +966,9 @@ def test_agent_refusal_alternative_button_flow():
 # --------------------------------------------------------------------------- #
 
 if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    fns = [
+        v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)
+    ]
     passed = 0
     for fn in fns:
         try:
