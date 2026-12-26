@@ -1,0 +1,69 @@
+# Pre-commit hooks for Twiggy Genie.
+#
+# Install once (also installs the commit-msg hook that enforces
+# no-ai-coauthor):
+#   pre-commit install
+#   pre-commit install --hook-type commit-msg
+#
+# Run manually against everything staged-tracked:
+#   pre-commit run --all-files
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=500]
+        # dishes.json is the big seeded dataset (~3000 dishes); it is an
+        # existing tracked file, but exclude it so it can never trip the
+        # added-file size guard.
+        exclude: ^backend/data/dishes\.json$
+      - id: check-yaml
+      - id: check-json
+        exclude: ^backend/data/dishes\.json$
+      - id: end-of-file-fixer
+        exclude: ^backend/data/
+      - id: trailing-whitespace
+        exclude: ^backend/data/
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+        files: ^backend/
+        # Protected files stay byte-identical: seeded schema and the /mcp
+        # mount/lifespan wiring are not reformatted or lint-fixed.
+        exclude: ^backend/app/(db|main|mcp_server)\.py$
+      - id: ruff-format
+        files: ^backend/
+        exclude: ^backend/app/(db|main|mcp_server)\.py$
+
+  - repo: local
+    hooks:
+      - id: block-sqlite-db
+        name: block sqlite db files
+        language: system
+        # Fails when a staged filename looks like a SQLite database
+        # (backend/twiggy.db and its -wal/-shm sidecars are gitignored,
+        # but this guards every other path too).
+        entry: "python3 -c \"import re,sys; bad=[f for f in sys.argv[1:] if re.search(r'\\.(db|sqlite|sqlite3)(-wal|-shm)?$', f)]; [print(f'Blocked SQLite database file staged: {x}', file=sys.stderr) for x in bad]; sys.exit(1 if bad else 0)\""
+        pass_filenames: true
+        always_run: true
+
+      - id: backend-unit-tests
+        name: backend unit tests
+        language: system
+        entry: "bash -c \"cd backend && python tests/test_commerce.py\""
+        files: ^backend/(app|tests|data)/
+        pass_filenames: false
+
+      - id: no-ai-coauthor
+        name: block AI co-author trailers
+        entry: '(?i)^co-authored-by:.*(claude|copilot|codebuff|openai|gemini|cursor)'
+        language: pygrep
+        stages: [commit-msg]
+        always_run: true
+        verbose: true

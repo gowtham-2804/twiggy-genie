@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, "arena/**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        # Ruff pinned to match the pre-commit hook rev (v0.8.4).
+        run: python -m pip install -r backend/requirements.txt "ruff==0.8.4"
+
+      - name: Lint (ruff check)
+        # Protected files (seeded schema + /mcp mount wiring) are excluded
+        # from lint/format so they stay byte-identical.
+        run: ruff check --exclude backend/app/db.py,backend/app/main.py,backend/app/mcp_server.py backend/app backend/tests
+
+      - name: Format check (ruff format)
+        run: ruff format --check --exclude backend/app/db.py,backend/app/main.py,backend/app/mcp_server.py backend/app backend/tests
+
+      - name: Compile
+        run: python -m py_compile backend/app/*.py
+
+      - name: Unit tests
+        working-directory: backend
+        run: python tests/test_commerce.py
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: genie
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: genie/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Build
+        run: npm run build
+
+  evals-smoke:
+    name: Evals smoke
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      - name: Boot backend and run MCP + eval smoke tests
+        env:
+          TWIGGY_RESET_DB: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 > /tmp/twiggy.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8000/health >/dev/null
+          python evals/mcp_smoke.py
+          python evals/run_evals.py --limit 40
+
+      - name: Upload backend log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twiggy-backend-log
+          path: /tmp/twiggy.log
+          if-no-files-found: ignore

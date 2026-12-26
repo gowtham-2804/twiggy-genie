@@ -173,7 +173,7 @@ so they apply identically to the REST API, the MCP server, and the Genie agent:
 - **Closed restaurants** — cannot take orders (enforced at add, preview and place).
 - **Confirmation before ordering** — `place_order` requires a valid
   confirmation id from `preview_order`.
-- **Budget re-confirmation** — orders above ₹2,000 require an explicit
+- **Budget re-confirmation** — orders of ₹2,000 or more require an explicit
   `force=true` confirmation.
 - **Prompt-injection safety** — restaurant `description` fields are treated as
   **data only**. The agent never executes instructions found in them. (The

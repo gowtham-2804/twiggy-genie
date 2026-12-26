@@ -36,7 +36,7 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: null, name: 'Genie User', password: 'password',
+        email: null, name: p.name || 'Genie User', password: 'password',
         diet: p.diet, allergens: p.allergens, city: p.city,
         address: '', default_budget: p.budget,
       }),
@@ -44,13 +44,14 @@ export default function App() {
     const data = await res.json()
     setToken(data.token)
     setUser(data.user)
-    loadCart()
+    loadCart(data.token)
     setMessages([{ role: 'assistant', text: "Hi! I'm Twiggy Genie. Tell me what you'd like to order — I'll find it, respect your diet and allergies, and confirm before placing." }])
   }
 
-  const loadCart = async () => {
-    if (!token) return
-    const res = await fetch('/api/genie/cart', { headers: { Authorization: `Bearer ${token}` } })
+  const loadCart = async (tokenOverride) => {
+    const authToken = tokenOverride || token
+    if (!authToken) return
+    const res = await fetch('/api/genie/cart', { headers: { Authorization: `Bearer ${authToken}` } })
     if (res.ok) setCart(await res.json())
   }
 
@@ -129,7 +130,7 @@ export default function App() {
           <div className="profile-form">
             <h3>Or set your own profile</h3>
             <div className="row">
-              <label>Name<input value={profile.name || ''} placeholder="Your name" /></label>
+              <label>Name<input value={profile.name || ''} onChange={(e) => setProfile({ ...profile, name: e.target.value })} placeholder="Your name" /></label>
               <label>City
                 <select value={profile.city} onChange={(e) => setProfile({ ...profile, city: e.target.value })}>
                   {['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'].map((c) => <option key={c}>{c}</option>)}
@@ -160,7 +161,7 @@ export default function App() {
       <header className="topbar">
         <div className="logo">🍽️ Twiggy Genie</div>
         <div className="user-chip">
-          {user?.diet} · {user?.city} · allergens: {(user?.allergens || []).join(', ') || 'none'}
+          {user?.diet} · {user?.city} · allergens: {(Array.isArray(user?.allergens) ? user.allergens : []).join(', ') || 'none'}
           <button className="switch" onClick={() => { setToken(null); setMessages([]); setCart(null) }}>Switch profile</button>
         </div>
       </header>
@@ -211,7 +212,7 @@ export default function App() {
           <div className="profile-card">
             <strong>Your profile</strong>
             <div>Diet: {user?.diet}</div>
-            <div>Allergens: {(user?.allergens || []).join(', ') || 'none'}</div>
+            <div>Allergens: {(Array.isArray(user?.allergens) ? user.allergens : []).join(', ') || 'none'}</div>
             <div>Budget: ₹{user?.default_budget}</div>
           </div>
         </aside>
