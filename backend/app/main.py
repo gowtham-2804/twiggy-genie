@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 
 from fastapi import FastAPI
@@ -26,6 +27,8 @@ from . import db
 from .api import router as api_router
 from .genie_api import router as genie_router
 from .mcp_server import build_session_manager, mcp_asgi_app
+
+logger = logging.getLogger(__name__)
 
 # Initialise the database + seed on import (idempotent).
 db.init_db(reset=bool(os.environ.get("TWIGGY_RESET_DB")))
@@ -122,7 +125,7 @@ async def lifespan(app: FastAPI):
                 from . import commerce
                 commerce.advance_all_orders()
             except Exception:
-                pass
+                logger.exception("Order simulator tick failed; continuing")
             await asyncio.sleep(10)
 
     sim_task = asyncio.create_task(simulator())

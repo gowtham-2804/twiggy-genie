@@ -9,6 +9,7 @@ Because the dataset gives restaurant coordinates but user addresses are free
 text, we resolve the user's delivery point to a city-centre coordinate by
 default. A user (or the agent) may supply an explicit lat/lng to refine it.
 """
+
 from __future__ import annotations
 
 import math
@@ -40,7 +41,9 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
-def resolve_user_coords(city: str, lat: float | None = None, lng: float | None = None) -> tuple[float, float]:
+def resolve_user_coords(
+    city: str, lat: float | None = None, lng: float | None = None
+) -> tuple[float, float]:
     """Resolve a delivery point to coordinates.
 
     Prefers explicit coordinates; falls back to the city centre for the user's
@@ -60,19 +63,40 @@ class EtaBreakdown:
     eta_minutes: int
 
 
-def compute_eta(prep_minutes: int, rest_lat: float, rest_lng: float,
-                user_city: str, user_lat: float | None = None, user_lng: float | None = None) -> EtaBreakdown:
+def compute_eta(
+    prep_minutes: int,
+    rest_lat: float,
+    rest_lng: float,
+    user_city: str,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+) -> EtaBreakdown:
     """Compute delivery ETA breakdown for a dish at a restaurant to a user."""
     ulat, ulng = resolve_user_coords(user_city, user_lat, user_lng)
     dist = haversine_km(rest_lat, rest_lng, ulat, ulng)
     travel = dist / KM_PER_MIN
     eta = int(round(prep_minutes + travel))
-    return EtaBreakdown(prep_minutes=prep_minutes, distance_km=round(dist, 2),
-                        travel_minutes=round(travel, 1), eta_minutes=eta)
+    return EtaBreakdown(
+        prep_minutes=prep_minutes,
+        distance_km=round(dist, 2),
+        travel_minutes=round(travel, 1),
+        eta_minutes=eta,
+    )
 
 
-def eta_for_dish(dish: dict, restaurant: dict, user_city: str,
-                 user_lat: float | None = None, user_lng: float | None = None) -> int:
+def eta_for_dish(
+    dish: dict,
+    restaurant: dict,
+    user_city: str,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+) -> int:
     """Convenience wrapper returning just the integer ETA minutes."""
-    return compute_eta(dish["prep_minutes"], restaurant["lat"], restaurant["lng"],
-                       user_city, user_lat, user_lng).eta_minutes
+    return compute_eta(
+        dish["prep_minutes"],
+        restaurant["lat"],
+        restaurant["lng"],
+        user_city,
+        user_lat,
+        user_lng,
+    ).eta_minutes
