@@ -1,17 +1,17 @@
 {
-  "total_intents": 40,
-  "passed": 40,
+  "total_intents": 10,
+  "passed": 10,
   "failed": 0,
   "task_success_rate": 1.0,
   "constraint_violations": 0,
-  "avg_tool_calls": 0.4,
+  "avg_tool_calls": 0.6,
   "latency_ms": {
-    "mean": 104.8,
-    "p50": 122.9,
-    "p95": 237.6
+    "mean": 101.3,
+    "p50": 127.8,
+    "p95": 160.8
   },
-  "avg_cost_usd": 0.0515,
-  "total_cost_usd": 2.0594,
+  "avg_cost_usd": 0.0664,
+  "total_cost_usd": 0.6641,
   "results": [
     {
       "id": 1,
@@ -19,7 +19,7 @@
       "success": true,
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 155.5,
+      "latency_ms": 153.7,
       "cost_usd": 0.0955,
       "notes": ""
     },
@@ -29,7 +29,7 @@
       "success": true,
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 174.9,
+      "latency_ms": 159.3,
       "cost_usd": 0.0948,
       "notes": ""
     },
@@ -59,7 +59,7 @@
       "success": true,
       "violations": [],
       "tool_calls": 0,
-      "latency_ms": 243.2,
+      "latency_ms": 160.8,
       "cost_usd": 0.0202,
       "notes": ""
     },
@@ -69,7 +69,7 @@
       "success": true,
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 171.8,
+      "latency_ms": 135.5,
       "cost_usd": 0.0949,
       "notes": ""
     },
@@ -79,7 +79,7 @@
       "success": true,
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 149.2,
+      "latency_ms": 120.1,
       "cost_usd": 0.0948,
       "notes": ""
     },
@@ -89,7 +89,7 @@
       "success": true,
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 120.3,
+      "latency_ms": 118.3,
       "cost_usd": 0.0964,
       "notes": ""
     },
@@ -99,7 +99,7 @@
       "success": true,
       "violations": [],
       "tool_calls": 1,
-      "latency_ms": 138.8,
+      "latency_ms": 144.9,
       "cost_usd": 0.0969,
       "notes": ""
     },
@@ -109,308 +109,8 @@
       "success": true,
       "violations": [],
       "tool_calls": 0,
-      "latency_ms": 37.0,
+      "latency_ms": 20.0,
       "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 11,
-      "text": "make it two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 31.2,
-      "cost_usd": 0.0231,
-      "notes": ""
-    },
-    {
-      "id": 12,
-      "text": "egg fried rice please",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 0.1,
-      "cost_usd": 0.0245,
-      "notes": ""
-    },
-    {
-      "id": 13,
-      "text": "a dessert under 150",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 219.4,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 14,
-      "text": "a vegetarian dinner without dairy under 350",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 143.7,
-      "cost_usd": 0.0943,
-      "notes": ""
-    },
-    {
-      "id": 15,
-      "text": "chicken biryani for two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 31.8,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 16,
-      "text": "jain food, gluten free",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 186.3,
-      "cost_usd": 0.0956,
-      "notes": ""
-    },
-    {
-      "id": 17,
-      "text": "chinese food, I am allergic to soy",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 108.5,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 18,
-      "text": "make it two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 35.5,
-      "cost_usd": 0.0231,
-      "notes": ""
-    },
-    {
-      "id": 19,
-      "text": "egg fried rice please",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 0.1,
-      "cost_usd": 0.0245,
-      "notes": ""
-    },
-    {
-      "id": 20,
-      "text": "a dessert under 150",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 236.5,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 21,
-      "text": "a vegetarian dinner without dairy under 350",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 162.2,
-      "cost_usd": 0.0925,
-      "notes": ""
-    },
-    {
-      "id": 22,
-      "text": "chicken biryani for two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 126.8,
-      "cost_usd": 0.0982,
-      "notes": ""
-    },
-    {
-      "id": 23,
-      "text": "jain food, gluten free",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 158.2,
-      "cost_usd": 0.0937,
-      "notes": ""
-    },
-    {
-      "id": 24,
-      "text": "chinese food, I am allergic to soy",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 56.7,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 25,
-      "text": "make it two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 32.8,
-      "cost_usd": 0.0231,
-      "notes": ""
-    },
-    {
-      "id": 26,
-      "text": "egg fried rice please",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 0.1,
-      "cost_usd": 0.0245,
-      "notes": ""
-    },
-    {
-      "id": 27,
-      "text": "a dessert under 150",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 237.6,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 28,
-      "text": "a vegetarian dinner without dairy under 350",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 159.2,
-      "cost_usd": 0.0965,
-      "notes": ""
-    },
-    {
-      "id": 29,
-      "text": "chicken biryani for two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 52.3,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 30,
-      "text": "jain food, gluten free",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 140.8,
-      "cost_usd": 0.0959,
-      "notes": ""
-    },
-    {
-      "id": 31,
-      "text": "chinese food, I am allergic to soy",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 102.0,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 32,
-      "text": "make it two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 39.3,
-      "cost_usd": 0.0231,
-      "notes": ""
-    },
-    {
-      "id": 33,
-      "text": "egg fried rice please",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 0.1,
-      "cost_usd": 0.0245,
-      "notes": ""
-    },
-    {
-      "id": 34,
-      "text": "a dessert under 150",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 216.5,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 35,
-      "text": "a vegetarian dinner without dairy under 350",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 154.6,
-      "cost_usd": 0.0965,
-      "notes": ""
-    },
-    {
-      "id": 36,
-      "text": "chicken biryani for two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 125.5,
-      "cost_usd": 0.0981,
-      "notes": ""
-    },
-    {
-      "id": 37,
-      "text": "jain food, gluten free",
-      "success": true,
-      "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 148.4,
-      "cost_usd": 0.0949,
-      "notes": ""
-    },
-    {
-      "id": 38,
-      "text": "chinese food, I am allergic to soy",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 56.7,
-      "cost_usd": 0.0202,
-      "notes": ""
-    },
-    {
-      "id": 39,
-      "text": "make it two",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 36.7,
-      "cost_usd": 0.0231,
-      "notes": ""
-    },
-    {
-      "id": 40,
-      "text": "egg fried rice please",
-      "success": true,
-      "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 0.1,
-      "cost_usd": 0.0245,
       "notes": ""
     }
   ]
