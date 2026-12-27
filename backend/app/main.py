@@ -18,9 +18,12 @@ import asyncio
 import contextlib
 import logging
 import os
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from starlette.routing import Mount
 
 from . import db
@@ -58,8 +61,17 @@ def health():
     return {"status": "ok", "service": "twiggy-genie"}
 
 
+# --- Static frontend (built Genie app) --------------------------------------
+# If the frontend has been built (genie/dist), serve it so the whole app is a
+# single deployable service on one URL. API/MCP routes are registered above
+# and take precedence; everything else falls back to the SPA.
+_FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "genie" / "dist"
+
+
 @app.get("/")
 def root():
+    if _FRONTEND_DIST.exists():
+        return FileResponse(_FRONTEND_DIST / "index.html")
     return {
         "service": "Twiggy Genie",
         "endpoints": {
@@ -69,6 +81,22 @@ def root():
             "health": "/health",
         },
     }
+
+
+if _FRONTEND_DIST.exists():
+    # Serve built assets (JS/CSS) at /assets/*
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+
+    # SPA fallback: any non-API, non-MCP GET path serves index.html so the
+    # React app's client-side routing works on refresh/deep links.
+    @app.get("/{full_path:path}")
+    def spa_fallback(full_path: str):
+        # Never intercept API, MCP, or health paths.
+        if full_path.startswith(("api/", "mcp", "health")):
+            raise HTTPException(status_code=404, detail="Not found")
+        return FileResponse(_FRONTEND_DIST / "index.html")
 
 
 # --- MCP server at /mcp --------------------------------------------------------
